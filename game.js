@@ -1,0 +1,618 @@
+'use strict';
+/* 서버 권위 게임 시뮬레이션. 네트워크 코드는 server.js 에 있고, 여기엔 규칙만 있다. */
+
+const W = 1600, H = 900, PR = 16, TICK = 30, DT = 1 / TICK, SLOTS = 4;
+
+const WALLS = [
+  // 네 모서리 L자 건물
+  { x: 200, y: 150, w: 240, h: 20 }, { x: 200, y: 150, w: 20, h: 160 },
+  { x: 1160, y: 150, w: 240, h: 20 }, { x: 1380, y: 150, w: 20, h: 160 },
+  { x: 200, y: 730, w: 240, h: 20 }, { x: 200, y: 590, w: 20, h: 160 },
+  { x: 1160, y: 730, w: 240, h: 20 }, { x: 1380, y: 590, w: 20, h: 160 },
+  // 중앙 건물 (위/아래 문)
+  { x: 680, y: 360, w: 20, h: 180 }, { x: 900, y: 360, w: 20, h: 180 },
+  { x: 680, y: 360, w: 80, h: 20 }, { x: 840, y: 360, w: 80, h: 20 },
+  { x: 680, y: 520, w: 80, h: 20 }, { x: 840, y: 520, w: 80, h: 20 },
+  // 엄폐물
+  { x: 450, y: 420, w: 60, h: 60 }, { x: 1090, y: 420, w: 60, h: 60 },
+  { x: 760, y: 150, w: 80, h: 20 }, { x: 760, y: 730, w: 80, h: 20 },
+  { x: 480, y: 250, w: 20, h: 100 }, { x: 1100, y: 550, w: 20, h: 100 },
+  { x: 1100, y: 250, w: 20, h: 100 }, { x: 480, y: 550, w: 20, h: 100 },
+];
+
+/* kind: 없으면 일반 탄, rocket / bat / bolt / boomerang 은 특수 */
+const WEAPONS = {
+  pistol:    { name: '권총',      mag: 12, rate: 0.28, rl: 1.1, dmg: 18, spd: 950,  spread: 0.03,  life: 0.8,  col: '#ffd33d', len: 22, wid: 6 },
+  revolver:  { name: '리볼버',    mag: 6,  rate: 0.62, rl: 2.0, dmg: 46, spd: 1050, spread: 0.015, life: 0.9,  col: '#f0883e', len: 26, wid: 7 },
+  smg:       { name: '기관단총',  mag: 30, rate: 0.07, rl: 1.5, dmg: 10, spd: 900,  spread: 0.1,   life: 0.6,  col: '#d2a8ff', len: 26, wid: 6 },
+  rifle:     { name: '돌격소총',  mag: 30, rate: 0.11, rl: 1.9, dmg: 19, spd: 1100, spread: 0.04,  life: 0.9,  col: '#58a6ff', len: 38, wid: 7 },
+  shotgun:   { name: '샷건',      mag: 6,  rate: 0.85, rl: 2.2, dmg: 11, spd: 850,  spread: 0.2,   life: 0.35, col: '#ff7b72', len: 36, wid: 9, pel: 8 },
+  dmr:       { name: 'DMR',       mag: 10, rate: 0.42, rl: 2.2, dmg: 38, spd: 1500, spread: 0.01,  life: 1.1,  col: '#79c0ff', len: 44, wid: 7 },
+  sniper:    { name: '저격총',    mag: 5,  rate: 1.3,  rl: 2.8, dmg: 90, spd: 2400, spread: 0,     life: 1.2,  col: '#7ee787', len: 54, wid: 6 },
+  lmg:       { name: '경기관총',  mag: 80, rate: 0.085, rl: 3.8, dmg: 16, spd: 1000, spread: 0.1,  life: 0.8,  col: '#e3b341', len: 44, wid: 9 },
+  rocket:    { name: 'RPG-7',     mag: 1,  rate: 1.2,  rl: 3.2, dmg: 110, spd: 650, spread: 0,     life: 2.2,  col: '#ff9f43', len: 50, wid: 10, kind: 'rocket', radius: 150 },
+  bat:       { name: '야구방망이', mag: 8,  rate: 0.55, rl: 1.6, dmg: 30, spd: 1000, spread: 0.02,  life: 1.4,  col: '#d4a373', len: 36, wid: 8, kind: 'bat', range: 70, arc: 1.0, mdmg: 22, kb: 460 },
+  crossbow:  { name: '석궁',      mag: 1,  rate: 0.5,  rl: 1.3, dmg: 58, spd: 1300, spread: 0,     life: 1.0,  col: '#c9d1d9', len: 30, wid: 8, kind: 'bolt' },
+  boomerang: { name: '부메랑',    mag: 3,  rate: 0.45, rl: 1.8, dmg: 24, spd: 720,  spread: 0,     life: 4,    col: '#3fb950', len: 18, wid: 8, kind: 'boomerang' },
+  // --- 총기 ---
+  uzi:         { name: '마이크로 SMG', mag: 25, rate: 0.05, rl: 1.3, dmg: 7,  spd: 900,  spread: 0.15, life: 0.45, col: '#c297ff', len: 20, wid: 6 },
+  ak47:        { name: 'AK-47',        mag: 30, rate: 0.1,  rl: 2.0, dmg: 24, spd: 1050, spread: 0.07, life: 0.9,  col: '#d29922', len: 40, wid: 7 },
+  deagle:      { name: '데저트이글',   mag: 7,  rate: 0.55, rl: 1.9, dmg: 58, spd: 1100, spread: 0.02, life: 0.9,  col: '#f2cc60', len: 26, wid: 8 },
+  sawedoff:    { name: '쌍열 샷건',    mag: 2,  rate: 0.35, rl: 2.0, dmg: 12, spd: 800,  spread: 0.32, life: 0.25, col: '#ffa198', len: 30, wid: 9, pel: 12 },
+  autoshotgun: { name: '자동 샷건',    mag: 12, rate: 0.32, rl: 2.8, dmg: 9,  spd: 850,  spread: 0.22, life: 0.32, col: '#ff8182', len: 38, wid: 9, pel: 6 },
+  minigun:     { name: '미니건',       mag: 200, rate: 0.04, rl: 5.0, dmg: 9, spd: 1000, spread: 0.16, life: 0.7,  col: '#ffdf5d', len: 46, wid: 12, slow: 0.55 },
+  antimat:     { name: '대물저격총',   mag: 3,  rate: 2.0,  rl: 3.5, dmg: 125, spd: 2600, spread: 0,   life: 1.2,  col: '#56d364', len: 60, wid: 8, pierce: true },
+  railgun:     { name: '레일건',       mag: 4,  rate: 1.7,  rl: 3.0, dmg: 55, spd: 5200, spread: 0,    life: 0.5,  col: '#39c5cf', len: 48, wid: 9, pierce: true, thru: true },
+  glauncher:   { name: '유탄발사기',   mag: 4,  rate: 0.8,  rl: 2.6, dmg: 75, spd: 520,  spread: 0.02, life: 1.1,  col: '#7ee787', len: 34, wid: 11, kind: 'rocket', radius: 115 },
+  flame:       { name: '화염방사기',   mag: 120, rate: 0.05, rl: 3.5, dmg: 3, spd: 430,  spread: 0.13, life: 0.28, col: '#ff9f43', len: 34, wid: 10, pierce: true, quiet: true, rr: 8 },
+  taser:       { name: '스턴건',       mag: 4,  rate: 1.0,  rl: 2.0, dmg: 6,  spd: 900,  spread: 0,    life: 0.45, col: '#e3f542', len: 20, wid: 8, stun: 1.6 },
+  shuriken:    { name: '표창',         mag: 9,  rate: 0.45, rl: 1.5, dmg: 14, spd: 1100, spread: 0,    life: 0.6,  col: '#c9d1d9', len: 14, wid: 8, pel: 3, fan: 0.2 },
+  knives:      { name: '투척 단검',    mag: 5,  rate: 0.35, rl: 1.8, dmg: 40, spd: 1300, spread: 0.01, life: 0.7,  col: '#adbac7', len: 16, wid: 5 },
+  // --- 근접 (탄약 무한) ---
+  knife:       { name: '단검',         mag: 1, rate: 0.3,  rl: 1, col: '#d0d7de', len: 24, wid: 5,  kind: 'melee', range: 56, arc: 0.9, mdmg: 30, kb: 120 },
+  katana:      { name: '카타나',       mag: 1, rate: 0.65, rl: 1, col: '#e6edf3', len: 52, wid: 4,  kind: 'melee', range: 84, arc: 1.5, mdmg: 55, kb: 200 },
+  pan:         { name: '프라이팬',     mag: 1, rate: 0.7,  rl: 1, col: '#8b949e', len: 32, wid: 6,  kind: 'melee', range: 64, arc: 1.3, mdmg: 26, kb: 720, stun: 0.6 },
+  chainsaw:    { name: '전기톱',       mag: 1, rate: 0.09, rl: 1, col: '#e3b341', len: 36, wid: 10, kind: 'melee', range: 60, arc: 1.0, mdmg: 7,  kb: 60, fast: true },
+};
+const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite'];
+const FUSE = { smoke: 1.0, grenade: 2.2, dynamite: 3.0, flash: 1.2, molotov: 1.3 };
+const WNAME = { grenade: '수류탄', mine: '지뢰', ball: '야구공', molotov: '화염병', dynamite: '다이너마이트' };
+for (const k in WEAPONS) WNAME[k] = WEAPONS[k].name;
+
+const LOOT = [
+  ['pistol', 9], ['revolver', 6], ['smg', 8], ['rifle', 8], ['shotgun', 7], ['dmr', 4], ['sniper', 3], ['lmg', 3],
+  ['rocket', 2], ['bat', 6], ['crossbow', 5], ['boomerang', 4],
+  ['uzi', 6], ['ak47', 6], ['deagle', 4], ['sawedoff', 5], ['autoshotgun', 3], ['minigun', 1], ['antimat', 2], ['railgun', 1],
+  ['glauncher', 2], ['flame', 2], ['taser', 4], ['shuriken', 5], ['knives', 5],
+  ['knife', 6], ['katana', 3], ['pan', 5], ['chainsaw', 2],
+  ['medkit', 9], ['drink', 7], ['mine', 6], ['grenade', 8], ['smoke', 4], ['molotov', 6], ['flash', 5], ['dynamite', 3],
+];
+const LOOT_TOTAL = LOOT.reduce((s, e) => s + e[1], 0);
+const USE_TIME = { medkit: 2.5, drink: 1.5 };
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const r1 = (v) => Math.round(v * 10) / 10;
+const r2 = (v) => Math.round(v * 100) / 100;
+const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
+const wrapAng = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+
+/* 선분(x0,y0→x1,y1) 과 사각형(pad 만큼 확장) 의 충돌. {t, nx, ny} 또는 null */
+function segRect(x0, y0, x1, y1, r, pad = 0) {
+  const rx = r.x - pad, ry = r.y - pad, rw = r.w + pad * 2, rh = r.h + pad * 2;
+  const dx = x1 - x0, dy = y1 - y0;
+  let tmin = 0, tmax = 1, nx = 0, ny = 0;
+  if (Math.abs(dx) < 1e-9) { if (x0 < rx || x0 > rx + rw) return null; }
+  else {
+    let t1 = (rx - x0) / dx, t2 = (rx + rw - x0) / dx, n = -1;
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s; n = 1; }
+    if (t1 > tmin) { tmin = t1; nx = n; ny = 0; }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  if (Math.abs(dy) < 1e-9) { if (y0 < ry || y0 > ry + rh) return null; }
+  else {
+    let t1 = (ry - y0) / dy, t2 = (ry + rh - y0) / dy, n = -1;
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s; n = 1; }
+    if (t1 > tmin) { tmin = t1; nx = 0; ny = n; }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  return { t: tmin, nx, ny };
+}
+
+function pushOut(p) {
+  for (let it = 0; it < 3; it++) {
+    for (const w of WALLS) {
+      const cx = clamp(p.x, w.x, w.x + w.w), cy = clamp(p.y, w.y, w.y + w.h);
+      const dx = p.x - cx, dy = p.y - cy, d2 = dx * dx + dy * dy;
+      if (d2 >= PR * PR) continue;
+      if (d2 > 1e-6) { const d = Math.sqrt(d2), push = PR - d; p.x += dx / d * push; p.y += dy / d * push; }
+      else {
+        const l = p.x - w.x, r = w.x + w.w - p.x, t = p.y - w.y, b = w.y + w.h - p.y, m = Math.min(l, r, t, b);
+        if (m === l) p.x = w.x - PR; else if (m === r) p.x = w.x + w.w + PR; else if (m === t) p.y = w.y - PR; else p.y = w.y + PR;
+      }
+    }
+  }
+  p.x = clamp(p.x, PR, W - PR); p.y = clamp(p.y, PR, H - PR);
+}
+
+function publicWeapons() {
+  const o = {};
+  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, melee: w.kind === 'melee' }; }
+  o.ball = { name: '야구공', mag: 0, col: '#f0f6fc', len: 0, wid: 0 };
+  return o;
+}
+
+class Game {
+  constructor() {
+    this.t = 0; this.tickN = 0; this.nextId = 1; this.nextItemId = 1; this.itemsVer = 1;
+    this.players = new Map();
+    this.bullets = []; this.items = []; this.mines = []; this.gren = []; this.smokes = []; this.fires = [];
+    this.ev = []; this.feedQ = [];
+    for (let i = 0; i < 30; i++) this.spawnLoot();
+  }
+
+  worldInfo() {
+    return { W, H, walls: WALLS, playerR: PR, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS };
+  }
+  feed(msg) { this.feedQ.push(msg); }
+  takeFeed() { const f = this.feedQ; this.feedQ = []; return f; }
+
+  /* ---------- 플레이어 ---------- */
+  addPlayer(name) {
+    const p = {
+      id: this.nextId++, name, x: 0, y: 0, a: 0, hp: 100, alive: true, score: 0, deaths: 0,
+      inv: [0, 0, 0, 0], sel: 0, rl: 0, rd: 0, use: null, bst: 0, cd: 0, kvx: 0, kvy: 0,
+      respawnAt: 0, prot: 2, dirty: true, stun: 0, blind: 0,
+      in: { mx: 0, my: 0, shoot: false, angle: 0, slot: 0, reload: false, use: false, pick: false, drop: false },
+    };
+    this.place(p);
+    this.players.set(p.id, p);
+    this.feed(`${name} 입장`);
+    return p;
+  }
+  removePlayer(p) {
+    if (!this.players.has(p.id)) return;
+    if (p.alive) for (const e of p.inv) if (e) this.dropEntry(e, p.x + rnd(-24, 24), p.y + rnd(-24, 24), 0.5);
+    this.players.delete(p.id);
+    this.mines = this.mines.filter((m) => m.owner !== p.id);
+    this.feed(`${p.name} 퇴장`);
+  }
+  place(p) {
+    let best = null, bd = -1;
+    for (let k = 0; k < 24; k++) {
+      const x = rnd(60, W - 60), y = rnd(60, H - 60);
+      if (!this.isFree(x, y, 30)) continue;
+      let md = 1e9;
+      for (const q of this.players.values()) if (q !== p && q.alive) md = Math.min(md, Math.hypot(q.x - x, q.y - y));
+      if (md > bd) { bd = md; best = [x, y]; }
+    }
+    if (!best) best = [W / 2, 100];
+    p.x = best[0]; p.y = best[1];
+  }
+  isFree(x, y, m) {
+    for (const w of WALLS) {
+      const cx = clamp(x, w.x, w.x + w.w), cy = clamp(y, w.y, w.y + w.h);
+      if (Math.hypot(x - cx, y - cy) < m) return false;
+    }
+    return true;
+  }
+  respawn(p) {
+    p.hp = 100; p.alive = true; p.inv = [0, 0, 0, 0]; p.rl = 0; p.use = null; p.bst = 0;
+    p.kvx = p.kvy = 0; p.prot = 2; p.cd = 0.3; p.dirty = true; p.stun = 0; p.blind = 0;
+    this.place(p);
+  }
+  setInput(p, m) {
+    const i = p.in;
+    let mx = num(m.mx), my = num(m.my); const l = Math.hypot(mx, my);
+    if (l > 1) { mx /= l; my /= l; }
+    i.mx = mx; i.my = my; i.shoot = !!m.shoot; i.angle = num(m.angle, i.angle);
+    i.slot = clamp(num(m.slot) | 0, 0, SLOTS - 1);
+    if (m.reload) i.reload = true;
+    if (m.use) i.use = true;
+    if (m.pick) i.pick = true;
+    if (m.drop) i.drop = true;
+  }
+  heldKey(p) {
+    const e = p.inv[p.sel];
+    return Array.isArray(e) ? e[0] : (typeof e === 'string' ? e : '');
+  }
+  meMsg(p) {
+    p.dirty = false;
+    return {
+      t: 'me', inv: p.inv.map((e) => (Array.isArray(e) ? [e[0], e[1]] : e)),
+      rl: r2(p.rl), rd: r2(p.rd), use: p.use ? { l: r2(p.use.l), d: p.use.d } : null, bst: r1(p.bst), bl: r1(Math.max(0, p.blind)),
+    };
+  }
+
+  /* ---------- 아이템 ---------- */
+  addItem(kind, x, y, w = '', ammo = 0, cd = 0) {
+    this.items.push({ id: this.nextItemId++, kind, x, y, w, ammo, cd: this.t + cd });
+    this.itemsVer++;
+  }
+  dropEntry(e, x, y, cd = 1.2) {
+    if (Array.isArray(e)) this.addItem('gun', x, y, e[0], e[1], cd); else this.addItem(e, x, y, '', 0, cd);
+  }
+  spawnLoot() {
+    let r = Math.random() * LOOT_TOTAL, key = LOOT[0][0];
+    for (const [k, wgt] of LOOT) { if ((r -= wgt) <= 0) { key = k; break; } }
+    for (let n = 0; n < 20; n++) {
+      const x = rnd(40, W - 40), y = rnd(40, H - 40);
+      if (!this.isFree(x, y, 26)) continue;
+      if (WEAPONS[key]) this.addItem('gun', x, y, key, WEAPONS[key].mag); else this.addItem(key, x, y);
+      return;
+    }
+  }
+  freeSlot(p) {
+    if (!p.inv[p.sel]) return p.sel;
+    return p.inv.findIndex((e) => !e);
+  }
+  takeItem(p, idx, slot) {
+    const it = this.items.splice(idx, 1)[0];
+    this.itemsVer++;
+    p.inv[slot] = it.kind === 'gun' ? [it.w, it.ammo] : it.kind;
+    p.dirty = true;
+    if (slot === p.sel) { p.rl = 0; p.use = null; }
+    this.ev.push({ k: 'pick', id: p.id, x: it.x, y: it.y, t: it.kind, w: it.w });
+  }
+  manualPick(p) {
+    let bi = -1, bd = 56;
+    this.items.forEach((it, k) => {
+      if (this.t < it.cd) return;
+      const d = Math.hypot(it.x - p.x, it.y - p.y);
+      if (d < bd) { bd = d; bi = k; }
+    });
+    if (bi < 0) return;
+    const slot = this.freeSlot(p);
+    if (slot >= 0) { this.takeItem(p, bi, slot); return; }
+    const old = p.inv[p.sel];
+    this.takeItem(p, bi, p.sel);
+    if (old) this.dropEntry(old, p.x, p.y, 1.5);
+  }
+  dropHeld(p) {
+    const e = p.inv[p.sel];
+    if (!e) return;
+    p.inv[p.sel] = 0; p.rl = 0; p.use = null; p.dirty = true;
+    this.dropEntry(e, p.x + Math.cos(p.a) * 24, p.y + Math.sin(p.a) * 24, 1.5);
+  }
+
+  /* ---------- 사용 / 장전 ---------- */
+  startReload(p) {
+    const e = p.inv[p.sel];
+    if (!Array.isArray(e) || p.rl > 0 || p.use) return;
+    const wi = WEAPONS[e[0]];
+    if (e[1] >= wi.mag) return;
+    p.rl = p.rd = wi.rl; p.dirty = true;
+    this.ev.push({ k: 'reload', x: p.x, y: p.y });
+  }
+  startUse(p) {
+    const e = p.inv[p.sel];
+    if (typeof e !== 'string' || p.use) return;
+    if (USE_TIME[e]) {
+      if (e === 'medkit' && p.hp >= 100) return;
+      p.use = { l: USE_TIME[e], d: USE_TIME[e], k: e, slot: p.sel }; p.dirty = true;
+      return;
+    }
+    p.inv[p.sel] = 0; p.dirty = true;
+    if (e === 'mine') this.plantMine(p);
+    else this.throwGren(p, e);
+  }
+  finishUse(p) {
+    const u = p.use; p.use = null;
+    if (!u || p.inv[u.slot] !== u.k) return;
+    if (u.k === 'medkit') { p.hp = Math.min(100, p.hp + 60); this.ev.push({ k: 'heal', id: p.id, x: p.x, y: p.y }); }
+    else if (u.k === 'drink') { p.bst = 15; this.ev.push({ k: 'boost', id: p.id, x: p.x, y: p.y }); }
+    p.inv[u.slot] = 0; p.dirty = true;
+  }
+  plantMine(p) {
+    const mine = this.mines.filter((m) => m.owner === p.id);
+    if (mine.length >= 5) this.mines.splice(this.mines.indexOf(mine[0]), 1);
+    this.mines.push({ x: p.x, y: p.y, owner: p.id, arm: 1.5, safe: 5 });
+    this.ev.push({ k: 'plant', x: p.x, y: p.y });
+  }
+  throwGren(p, kind) {
+    const sp = 520, c = Math.cos(p.a), s = Math.sin(p.a);
+    this.gren.push({ kind, x: p.x, y: p.y, vx: c * sp, vy: s * sp, fuse: FUSE[kind] || 2.2, owner: p.id });
+    this.ev.push({ k: 'throw', x: p.x, y: p.y });
+  }
+
+  /* ---------- 공격 ---------- */
+  fire(p, key, wi) {
+    const n = wi.pel || 1;
+    for (let k = 0; k < n; k++) {
+      const a = p.a + (Math.random() * 2 - 1) * wi.spread;
+      const b = {
+        x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8,
+        vx: Math.cos(a) * wi.spd, vy: Math.sin(a) * wi.spd,
+        w: key, vis: key, owner: p.id, dmg: wi.dmg, life: wi.life, r: wi.rr || 3, kind: wi.kind || 'bullet', hit: new Set(), kb: 0,
+        pierce: !!wi.pierce, thru: !!wi.thru, stun: wi.stun || 0, quiet: !!wi.quiet,
+      };
+      if (wi.fan) { // 부채꼴 발사 (표창)
+        const ang = p.a + (k - (n - 1) / 2) * wi.fan;
+        b.vx = Math.cos(ang) * wi.spd; b.vy = Math.sin(ang) * wi.spd;
+      }
+      if (wi.kind === 'rocket') { b.radius = wi.radius; b.r = 5; }
+      if (key === 'boomerang') { b.phase = 'out'; b.dist = 0; b.maxd = 430; b.spd = wi.spd; b.r = 9; }
+      this.bullets.push(b);
+    }
+    this.ev.push({ k: 'shot', id: p.id, w: key, x: p.x, y: p.y, a: p.a });
+  }
+  melee(p, wi, key) {
+    const range = wi.range || 70, arc = wi.arc || 1.0, md = wi.mdmg || 22, kb = wi.kb || 460;
+    if (!wi.fast) this.ev.push({ k: 'swing', id: p.id, x: p.x, y: p.y, a: p.a, r: range, arc });
+    const hit = new Set();
+    for (const q of [...this.players.values()]) {
+      if (q === p || !q.alive || q.prot > 0) continue;
+      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
+      if (d > range || Math.abs(wrapAng(Math.atan2(dy, dx) - p.a)) > arc) continue;
+      if (this.blocked(p.x, p.y, q.x, q.y)) continue;
+      hit.add(q.id);
+      q.kvx += dx / (d || 1) * kb; q.kvy += dy / (d || 1) * kb;
+      if (wi.stun) q.stun = Math.max(q.stun, wi.stun);
+      this.damage(q, md, p.id, key, q.x, q.y, !!wi.fast);
+    }
+    return hit;
+  }
+  swing(p, held, wi) {
+    const hit = this.melee(p, wi, 'bat');
+    if (held[1] > 0) {
+      held[1]--; p.dirty = true;
+      const a = p.a + (Math.random() * 2 - 1) * wi.spread;
+      this.bullets.push({
+        x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8, vx: Math.cos(a) * wi.spd, vy: Math.sin(a) * wi.spd,
+        w: 'bat', vis: 'ball', owner: p.id, dmg: wi.dmg, life: wi.life, r: 5, kind: 'ball', hit, kb: 380, bounces: 0,
+      });
+    }
+  }
+  blocked(x0, y0, x1, y1) {
+    for (const w of WALLS) if (segRect(x0, y0, x1, y1, w)) return true;
+    return false;
+  }
+  hitPlayer(b, p, hx, hy) {
+    if (b.kb) { const l = Math.hypot(b.vx, b.vy) || 1; p.kvx += b.vx / l * b.kb; p.kvy += b.vy / l * b.kb; }
+    if (b.stun) p.stun = Math.max(p.stun, b.stun);
+    this.damage(p, b.dmg, b.owner, b.w, hx, hy, b.quiet);
+  }
+  damage(t, amt, by, w, x, y, quiet = false) {
+    if (!t.alive || t.prot > 0 || amt <= 0) return false;
+    t.hp -= amt;
+    const killed = t.hp <= 0;
+    if (killed || !quiet) this.ev.push({ k: 'hit', x, y, kill: killed, by, target: t.id });
+    if (killed) this.kill(t, by, w);
+    return killed;
+  }
+  kill(t, by, w) {
+    t.hp = 0; t.alive = false; t.deaths++; t.respawnAt = this.t + 4; t.rl = 0; t.use = null; t.dirty = true;
+    for (const e of t.inv) if (e) this.dropEntry(e, t.x + rnd(-30, 30), t.y + rnd(-30, 30), 0.8);
+    t.inv = [0, 0, 0, 0];
+    const killer = this.players.get(by);
+    if (killer && killer !== t) { killer.score++; this.feed(`${killer.name} ▸ ${t.name}  [${WNAME[w] || w}]`); }
+    else this.feed(`${t.name} 자폭 [${WNAME[w] || w}]`);
+  }
+  explode(x, y, r, dmg, by, w) {
+    this.ev.push({ k: 'boom', x, y, r });
+    for (const p of [...this.players.values()]) {
+      if (!p.alive || p.prot > 0) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d > r + PR || this.blocked(x, y, p.x, p.y)) continue;
+      const f = 1 - 0.65 * Math.min(1, d / r), l = d || 1;
+      p.kvx += (p.x - x) / l * 320 * f; p.kvy += (p.y - y) / l * 320 * f;
+      this.damage(p, Math.round(dmg * f * (p.id === by ? 0.6 : 1)), by, w, p.x, p.y);
+    }
+    const chain = this.mines.filter((m) => Math.hypot(m.x - x, m.y - y) < r * 0.9);
+    if (chain.length) {
+      this.mines = this.mines.filter((m) => !chain.includes(m));
+      for (const m of chain) this.explode(m.x, m.y, 115, 90, m.owner, 'mine');
+    }
+  }
+
+  /* ---------- 틱 ---------- */
+  step() {
+    this.t += DT; this.tickN++;
+    for (const p of [...this.players.values()]) this.updatePlayer(p);
+    this.updateBullets();
+    this.updateGrenades();
+    this.updateMines();
+    for (const f of this.fires) {
+      f.t += DT;
+      for (const q of [...this.players.values()]) {
+        if (q.alive && q.prot <= 0 && Math.hypot(q.x - f.x, q.y - f.y) < f.r + PR * 0.5) this.damage(q, 24 * DT, f.owner, 'molotov', q.x, q.y, true);
+      }
+    }
+    this.fires = this.fires.filter((f) => f.t < f.life);
+    for (const s of this.smokes) s.t += DT;
+    this.smokes = this.smokes.filter((s) => s.t < s.life);
+    if (this.tickN % 60 === 0) {
+      const target = Math.min(70, 26 + this.players.size * 3);
+      for (let n = 0; n < 2 && this.items.length < target; n++) this.spawnLoot();
+    }
+  }
+
+  updatePlayer(p) {
+    const i = p.in;
+    if (!p.alive) {
+      if (this.t >= p.respawnAt) this.respawn(p);
+      i.reload = i.use = i.pick = i.drop = false;
+      return;
+    }
+    if (p.prot > 0) p.prot -= DT;
+    if (p.stun > 0) p.stun -= DT;
+    if (p.blind > 0) p.blind -= DT;
+    p.a = i.angle;
+    if (i.slot !== p.sel) { p.sel = i.slot; p.rl = 0; p.use = null; p.cd = Math.max(p.cd, 0.2); p.dirty = true; }
+    p.cd -= DT;
+    if (i.drop) this.dropHeld(p);
+    if (i.pick) this.manualPick(p);
+    if (i.reload) this.startReload(p);
+    if (i.use) this.startUse(p);
+    i.reload = i.use = i.pick = i.drop = false;
+
+    if (p.use) { p.use.l -= DT; if (p.use.l <= 0) this.finishUse(p); }
+    if (p.rl > 0) {
+      p.rl -= DT;
+      if (p.rl <= 0) {
+        p.rl = 0;
+        const ge = p.inv[p.sel];
+        if (Array.isArray(ge)) ge[1] = WEAPONS[ge[0]].mag;
+        p.dirty = true;
+      }
+    }
+
+    const held = p.inv[p.sel];
+    if (i.shoot && Array.isArray(held) && p.cd <= 0 && p.rl <= 0 && !p.use && p.stun <= 0) {
+      const wi = WEAPONS[held[0]];
+      if (wi.kind === 'bat') { this.swing(p, held, wi); p.cd = wi.rate; }
+      else if (wi.kind === 'melee') { this.melee(p, wi, held[0]); p.cd = wi.rate; }
+      else if (held[1] > 0) {
+        this.fire(p, held[0], wi); held[1]--; p.cd = wi.rate; p.dirty = true;
+        if (held[1] === 0) this.startReload(p);
+      } else this.startReload(p);
+    }
+
+    const hw = Array.isArray(held) ? WEAPONS[held[0]] : null;
+    const sp = 230 * (p.bst > 0 ? 1.4 : 1) * (p.use ? 0.6 : 1) * (p.stun > 0 ? 0.2 : 1) * (hw && hw.slow && i.shoot ? hw.slow : 1);
+    p.x += (i.mx * sp + p.kvx) * DT; p.y += (i.my * sp + p.kvy) * DT;
+    const dec = Math.exp(-7 * DT); p.kvx *= dec; p.kvy *= dec;
+    if (p.bst > 0) { p.bst = Math.max(0, p.bst - DT); if (p.bst === 0) p.dirty = true; }
+    pushOut(p);
+
+    for (let k = this.items.length - 1; k >= 0; k--) {
+      const it = this.items[k];
+      if (this.t < it.cd) continue;
+      const dx = it.x - p.x, dy = it.y - p.y;
+      if (dx * dx + dy * dy < 900) {
+        const slot = this.freeSlot(p);
+        if (slot < 0) break;
+        this.takeItem(p, k, slot);
+      }
+    }
+  }
+
+  stepBullet(b) {
+    b.life -= DT;
+    if (b.life <= 0) {
+      if (b.kind === 'rocket') this.explode(b.x, b.y, b.radius, b.dmg, b.owner, b.w);
+      if (b.kind === 'boomerang') this.refund(b);
+      return false;
+    }
+    if (b.kind === 'boomerang') {
+      if (b.phase === 'out') { b.dist += Math.hypot(b.vx, b.vy) * DT; if (b.dist >= b.maxd) this.turnBoomerang(b); }
+      if (b.phase === 'back') {
+        const o = this.players.get(b.owner);
+        if (!o || !o.alive) return false;
+        const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy) || 1;
+        if (d < 26) { this.refund(b); return false; }
+        b.vx = dx / d * b.spd * 1.15; b.vy = dy / d * b.spd * 1.15;
+      }
+    }
+    const x0 = b.x, y0 = b.y, x1 = x0 + b.vx * DT, y1 = y0 + b.vy * DT, dx = x1 - x0, dy = y1 - y0;
+    let best = null;
+    if (!b.thru) {
+      for (const w of WALLS) {
+        const r = segRect(x0, y0, x1, y1, w, b.r * 0.5);
+        if (r && (!best || r.t < best.t)) best = { t: r.t, nx: r.nx, ny: r.ny };
+      }
+    }
+    const wallT = best ? best.t : Infinity;
+    const l2 = dx * dx + dy * dy || 1e-9;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.id === b.owner || p.prot > 0 || b.hit.has(p.id)) continue;
+      const t = clamp(((p.x - x0) * dx + (p.y - y0) * dy) / l2, 0, 1);
+      if (Math.hypot(p.x - (x0 + dx * t), p.y - (y0 + dy * t)) > PR + b.r) continue;
+      if (b.pierce) { if (t < wallT) { b.hit.add(p.id); this.hitPlayer(b, p, x0 + dx * t, y0 + dy * t); } continue; }
+      if (!best || t < best.t) best = { t, player: p };
+    }
+    if (!best) {
+      b.x = x1; b.y = y1;
+      return !(x1 < -60 || x1 > W + 60 || y1 < -60 || y1 > H + 60);
+    }
+    const hx = x0 + dx * best.t, hy = y0 + dy * best.t;
+    if (best.player) {
+      const p = best.player;
+      if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w); return false; }
+      this.hitPlayer(b, p, hx, hy);
+      if (b.kind === 'boomerang') { b.hit.add(p.id); b.x = x1; b.y = y1; return true; }
+      return false;
+    }
+    this.ev.push({ k: 'wall', x: hx, y: hy });
+    if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w); return false; }
+    if (b.kind === 'ball') {
+      if (++b.bounces > 2) return false;
+      if (best.nx) b.vx = -b.vx; else if (best.ny) b.vy = -b.vy; else { b.vx = -b.vx; b.vy = -b.vy; }
+      b.x = hx + best.nx; b.y = hy + best.ny;
+      return true;
+    }
+    if (b.kind === 'boomerang' && b.phase === 'out') {
+      this.turnBoomerang(b); b.x = hx + best.nx; b.y = hy + best.ny;
+      return true;
+    }
+    return false;
+  }
+  turnBoomerang(b) { b.phase = 'back'; b.hit.clear(); }
+  refund(b) {
+    const o = this.players.get(b.owner);
+    if (!o) return;
+    for (const e of o.inv) {
+      if (Array.isArray(e) && e[0] === 'boomerang' && e[1] < WEAPONS.boomerang.mag) { e[1]++; o.dirty = true; break; }
+    }
+  }
+  updateBullets() {
+    const keep = [];
+    for (const b of this.bullets) if (this.stepBullet(b)) keep.push(b);
+    this.bullets = keep;
+  }
+  updateGrenades() {
+    const keep = [];
+    for (const g of this.gren) {
+      g.fuse -= DT;
+      if (g.fuse <= 0) {
+        if (g.kind === 'grenade') this.explode(g.x, g.y, 130, 85, g.owner, 'grenade');
+        else if (g.kind === 'dynamite') this.explode(g.x, g.y, 185, 125, g.owner, 'dynamite');
+        else if (g.kind === 'smoke') { this.smokes.push({ x: g.x, y: g.y, t: 0, life: 11 }); this.ev.push({ k: 'smoke', x: g.x, y: g.y }); }
+        else if (g.kind === 'molotov') { this.fires.push({ x: g.x, y: g.y, t: 0, life: 6, r: 75, owner: g.owner }); this.ev.push({ k: 'fire', x: g.x, y: g.y }); }
+        else if (g.kind === 'flash') {
+          this.ev.push({ k: 'flash', x: g.x, y: g.y });
+          for (const q of this.players.values()) {
+            const d = Math.hypot(q.x - g.x, q.y - g.y);
+            if (q.alive && d < 380 && !this.blocked(g.x, g.y, q.x, q.y)) q.blind = Math.max(q.blind, 3.5 * (1 - d / 760));
+          }
+        }
+        continue;
+      }
+      const f = Math.exp(-2.4 * DT); g.vx *= f; g.vy *= f;
+      const nx = g.x + g.vx * DT, ny = g.y + g.vy * DT;
+      let hit = null;
+      for (const w of WALLS) {
+        const r = segRect(g.x, g.y, nx, ny, w, 5);
+        if (r && (!hit || r.t < hit.t)) hit = r;
+      }
+      if (hit) {
+        g.x += (nx - g.x) * hit.t + hit.nx; g.y += (ny - g.y) * hit.t + hit.ny;
+        if (hit.nx) g.vx *= -0.5; else if (hit.ny) g.vy *= -0.5; else { g.vx *= -0.5; g.vy *= -0.5; }
+      } else { g.x = clamp(nx, 4, W - 4); g.y = clamp(ny, 4, H - 4); }
+      keep.push(g);
+    }
+    this.gren = keep;
+  }
+  updateMines() {
+    const boom = [];
+    for (const m of this.mines) {
+      m.arm -= DT; m.safe -= DT;
+      if (m.arm > 0) continue;
+      for (const p of this.players.values()) {
+        if (!p.alive || p.prot > 0 || (p.id === m.owner && m.safe > 0)) continue;
+        if (Math.hypot(p.x - m.x, p.y - m.y) < 26) { boom.push(m); break; }
+      }
+    }
+    if (!boom.length) return;
+    this.mines = this.mines.filter((m) => !boom.includes(m));
+    for (const m of boom) this.explode(m.x, m.y, 115, 90, m.owner, 'mine');
+  }
+
+  /* ---------- 스냅샷 ---------- */
+  snapshot() {
+    const players = [];
+    for (const p of this.players.values()) {
+      players.push({
+        id: p.id, name: p.name, x: r1(p.x), y: r1(p.y), a: r2(p.a), hp: Math.max(0, Math.ceil(p.hp)), alive: p.alive, st: p.stun > 0 ? 1 : 0,
+        rt: p.alive ? 0 : Math.max(0, r1(p.respawnAt - this.t)), score: p.score, deaths: p.deaths,
+        h: p.alive ? this.heldKey(p) : '', bst: p.bst > 0 ? 1 : 0, u: p.use ? 1 : 0,
+      });
+    }
+    const out = {
+      players,
+      bullets: this.bullets.map((b) => [r1(b.x), r1(b.y), b.vis]),
+      mines: this.mines.map((m) => [r1(m.x), r1(m.y), m.arm <= 0 ? 1 : 0]),
+      gr: this.gren.map((g) => [r1(g.x), r1(g.y), g.kind]),
+      sm: this.smokes.map((s) => [r1(s.x), r1(s.y), Math.round(140 * Math.min(1, s.t / 0.7)), r2(Math.min(1, (s.life - s.t) / 2.5))]),
+      fr: this.fires.map((f) => [r1(f.x), r1(f.y), f.r, r2(Math.min(1, (f.life - f.t) / 1.5))]),
+      ev: this.ev,
+    };
+    this.ev = [];
+    return out;
+  }
+  itemsSnapshot() { return this.items.map((it) => [it.id, it.kind, r1(it.x), r1(it.y), it.w]); }
+}
+
+module.exports = { Game, TICK, WALLS, WEAPONS, ITEM_KINDS, segRect };

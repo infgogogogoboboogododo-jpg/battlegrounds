@@ -1,0 +1,10 @@
+{
+  "name": "topdown-br",
+  "version": "1.0.0",
+  "description": "2D top-down online battle royale",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test/sim.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" },
+  "license": "MIT"
+}
