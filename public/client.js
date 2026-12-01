@@ -3,7 +3,7 @@ const ctx = canvas.getContext('2d');
 const $ = (id) => document.getElementById(id);
 
 let ws, myId = null;
-let world = { W: 1600, H: 900, walls: [], playerR: 16 };
+let world = { W: 3200, H: 1800, walls: [], playerR: 16 };
 let weapons = {}, order = [], slotsN = 4;
 let players = [], bullets = [], items = [], mines = [], gren = [], smokes = [], fires = [];
 // 서버가 보내주는 내 인벤토리 정보: inv 항목 = 0(빈칸) | [무기, 탄약] | 'medkit' | 'drink' | 'mine' | 'grenade' | 'smoke'
@@ -93,6 +93,11 @@ function volAt(x, y) {
 const SND = { uzi: 'smg', ak47: 'rifle', deagle: 'revolver', sawedoff: 'shotgun', autoshotgun: 'shotgun', minigun: 'lmg', antimat: 'sniper', glauncher: 'rocket', knives: 'boomerang', shuriken: 'boomerang' };
 const SFX = {
   shot(w, v) {
+    if(v<=0.001)return;
+    if (['toaster','pizza','rubberduck','soap'].includes(w)) {tone(420,0.16,'triangle',0.10*v,140);noise(0.05,0.07*v,1000);return;}
+    if (w==='watergun') {noise(0.07,0.12*v,1300);tone(520,0.05,'sine',0.035*v,240);return;}
+    if (['remote','pulse','nova','needle'].includes(w)) {tone(w==='nova'?300:1200,0.18,'sawtooth',0.09*v,w==='nova'?80:300);return;}
+
     if (w === 'slipper' || w === 'rock' || w === 'banana') { tone(520, 0.14, 'triangle', 0.13 * v, 140); noise(0.035, 0.06 * v, 1400); return; }
     if (w === 'amongus') { tone(320, 0.14, 'square', 0.07 * v, 500); tone(640, 0.22, 'triangle', 0.08 * v, 180); return; }
     if (w === 'ohio') { tone(180, 0.2, 'sawtooth', 0.08 * v, 850); return; }
@@ -311,7 +316,7 @@ function nearestGround() {
   if (!p || !p.alive) return null;
   let best = null, bd = 100;
   for (const it of items) {
-    if (lootRemaining(it) <= 0) continue;
+    if (lootRemaining(it) <= 0 || (it[6] || 0) > (performance.now() - itemsReceivedAt) / 1000) continue;
     const d = Math.hypot(it[2] - p.x, it[3] - p.y);
     if (d < bd && !world.walls.some(w => {
       const dx = it[2] - p.x, dy = it[3] - p.y;
@@ -441,7 +446,7 @@ function touchButtons() {
   const list = [];
   if (heldIsGun()) list.push({ id: 'reload', x, y: H * 0.42, r: 27, label: '장전' });
   else if (heldIsConsumable()) list.push({ id: 'use', x, y: H * 0.42, r: 27, label: '사용' });
-  if (invFull() && nearestGround()) list.push({ id: 'pick', x, y: H * 0.58, r: 27, label: '줍기' });
+  if (nearestGround()) list.push({ id: 'pick', x, y: H * 0.58, r: 27, label: '줍기' });
   if (heldEntry()) list.push({ id: 'drop', x, y: H * 0.74, r: 22, label: '버리기' });
   return list;
 }
@@ -520,24 +525,59 @@ setInterval(() => {
 
 /* ---------------- 그리기 도우미 ---------------- */
 // 무기 본체를 (0,0) 중심, +x 방향으로 그림 (아이콘과 손에 든 모습이 공유)
-function drawGlyph(glyph, size, color) {
-  ctx.save();
-  ctx.font = `${size}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = color; ctx.fillText(glyph, 0, 0);
+// Geometric prop silhouettes, shared by ground, inventory, held items and projectiles.
+function drawProp(shape, color, length) {
+  ctx.save(); const s = length / 44; ctx.scale(s,s);
+  const rect = (x,y,w,h,col=color) => {ctx.fillStyle=col;ctx.fillRect(x,y,w,h);};
+  const poly = (pts,col=color) => {ctx.fillStyle=col;ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fill();};
+  const oval = (x,y,rx,ry,col=color) => {ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill();};
+  const line = (pts,w,col=color) => {ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();};
+  const dark='#26313c', steel='#aebbc8', wood='#805c39';
+  switch(shape) {
+    case 'bonk': rect(-22,-2.5,40,5,wood); rect(5,-12,17,24); rect(8,-12,3,24,'#e7b53e'); rect(19,-12,3,24,dark); break;
+    case 'slipper': oval(0,0,22,9); line([[-7,-8],[3,0],[-7,8]],4,dark); rect(16,-4,3,8,'#f4b5cc'); break;
+    case 'chicken': oval(-4,0,13,7); line([[4,0],[12,-4],[17,-6]],7); oval(17,-7,5,4); poly([[21,-9],[27,-6],[21,-4]],'#f28c28'); rect(17,-10,2,2,dark); line([[-13,5],[-19,10]],3,'#f28c28'); break;
+    case 'banana': line([[-21,-6],[-12,4],[0,8],[13,4],[20,-8]],8,'#b48a21'); line([[-20,-8],[-11,2],[0,5],[12,2],[19,-9]],6); rect(18,-12,4,5,wood); break;
+    case 'amongus': rect(-15,-10,11,19,'#a22a41'); oval(0,-2,16,12); rect(-11,5,9,9); rect(5,5,9,9); oval(9,-5,12,6,'#b9edff'); oval(11,-7,6,2,'#fff'); break;
+    case 'ohio': rect(-22,-8,34,16,dark); rect(8,-11,10,22); poly([[18,-13],[22,-8],[22,8],[18,13]],'#d5f78b'); rect(-15,8,7,8,steel); rect(-13,-3,23,6); break;
+    case 'rock': poly([[-21,-3],[-12,-13],[5,-11],[19,-4],[21,7],[4,13],[-15,9]],'#91959b'); poly([[-12,-13],[5,-11],[12,2],[-5,5]],'#c1c4c7'); break;
+    case 'cola': rect(-16,-10,23,20,'#d63545'); rect(-16,-11,23,4,steel); rect(7,-5,11,10,dark); rect(17,-3,5,6,steel); rect(-12,-2,13,5,'#f5f5f5'); rect(-7,10,7,7,dark); break;
+    case 'keyboard': rect(-22,-11,44,22,dark); for(let i=0;i<8;i++)for(let j=0;j<3;j++)rect(-19+i*5,-8+j*5,3.7,3.4,j===2?color:'#c3cbd6'); rect(-6,7,18,2.5,color); break;
+    case 'fish': oval(0,0,16,9); poly([[-12,0],[-23,-11],[-23,11]]); poly([[-5,-7],[2,-13],[9,-7]],'#6d9db1'); oval(11,-2,2.5,2.5,'#fff'); oval(12,-2,1,1,dark); line([[-4,-5],[-1,0],[-4,5]],1.5,'#e0f2fe'); break;
+    case 'chair': line([[-20,-11],[-6,0],[18,0],[22,12]],4,steel); line([[-6,0],[-17,12]],4,steel); rect(-22,-14,8,21,color); rect(-7,-4,25,7,color); break;
+    case 'sign': rect(-22,-2.5,30,5,steel); poly([[5,-12],[16,-12],[23,-5],[23,5],[16,12],[5,12],[-2,5],[-2,-5]],'#f0f0f0'); poly([[6,-10],[15,-10],[21,-4],[21,4],[15,10],[6,10],[0,4],[0,-4]]); rect(4,-1.5,13,3,'#fff'); break;
+    case 'spoon': rect(-22,-2,28,4,steel); oval(12,0,11,7); oval(12,0,7,4,'#a7b7cc'); break;
+    case 'broom': case 'brush': rect(-22,-2,34,4,wood); rect(5,-6,5,12,steel); rect(10,-10,12,20); for(let i=-8;i<=8;i+=4)line([[11,i],[23,i]],1.5,wood); break;
+    case 'noodle': line([[-21,0],[-10,-2],[4,2],[21,0]],10); line([[-18,-3],[4,-1],[18,-3]],2,'#ffd6e7'); break;
+    case 'guitar': oval(-9,0,14,12); oval(-1,0,9,9); rect(0,-3,18,6,wood); rect(17,-6,7,12,steel); rect(-15,-5,6,10,dark); line([[-14,0],[22,0]],1.5,'#f5f5f5'); break;
+    case 'brick': rect(-20,-11,40,22); rect(-19,-10,38,4,'#d9866d'); for(let x=-12;x<=12;x+=12)rect(x-3,-2,6,4,'#72392e'); break;
+    case 'cone': rect(-21,-13,7,26,dark); poly([[-14,-11],[22,-2],[22,2],[-14,11]]); poly([[-5,-8],[2,-6],[2,6],[-5,8]],'#fff'); break;
+    case 'spear': rect(-23,-2,36,4,steel); poly([[8,-7],[25,0],[8,7]]); break;
+    case 'axe': rect(-22,-2.5,38,5,wood); poly([[7,-14],[21,-10],[22,10],[7,14],[11,0]],color); line([[21,-10],[22,10]],2,'#eff6ff'); break;
+    case 'toaster': rect(-19,-12,38,24,steel); rect(-14,-8,28,5,dark); rect(-14,3,28,5,dark); rect(19,-5,4,10,'#e5a967'); rect(-11,12,7,5,dark); break;
+    case 'watergun': rect(-21,-7,30,14); oval(-10,-9,10,7,'#f0d33c'); rect(9,-4,13,8,'#e2f5ff'); rect(-9,7,7,9,'#2464aa'); break;
+    case 'pizza': poly([[-20,-13],[-20,13],[22,0]],'#e0a34a'); poly([[-15,-10],[-15,10],[18,0]],'#f6dd77'); for(const [x,y] of [[-9,-5],[-9,5],[1,0]])oval(x,y,3,3,'#b94a32'); break;
+    case 'duck': oval(-4,3,16,10); oval(9,-8,9,8); poly([[15,-9],[25,-5],[15,-2]],'#f18b2b'); oval(11,-10,1.8,1.8,dark); break;
+    case 'soap': rect(-21,-10,42,20,'#8acdbd'); rect(-17,-8,34,14,color); line([[-13,-4],[13,-4]],2,'#e0fff6'); break;
+    case 'remote': rect(-22,-9,44,18,dark); rect(14,-9,8,18,color); for(let i=0;i<5;i++)for(let j=0;j<2;j++)rect(-17+i*6,-5+j*6,4,4,steel); break;
+    default: rect(-21,-6,42,12,dark); rect(-15,-3,31,6,color); rect(14,-8,8,16,steel); break;
+  }
   ctx.restore();
 }
 function drawGunBody(w, wi) {
   const L = wi.len, Wd = wi.wid, h = L / 2;
   ctx.lineCap = 'round';
-  if (wi.style === 'meme') {
-    drawGlyph(wi.glyph, Math.min(36, wi.len), wi.col);
+  if (wi.style === 'meme' || wi.shape === 'spear' || wi.shape === 'axe') {
+    drawProp(wi.shape || w, wi.col, L);
     return;
   }
   if (wi.style === 'energy') {
     ctx.fillStyle = '#303647'; ctx.fillRect(-h, -Wd / 2 - 1, L, Wd + 2);
     ctx.fillStyle = wi.col; ctx.fillRect(-h + 5, -2, L - 7, 4);
     ctx.fillRect(h - 5, -Wd / 2 - 2, 5, Wd + 4);
+    if (w === 'nova' || w === 'plasma') { ctx.fillStyle='#8492a6'; ctx.fillRect(-h+5,-Wd/2-4,12,Wd+8); ctx.fillStyle=wi.col; ctx.fillRect(h-11,-Wd/2-4,3,Wd+8); }
+    else if (w === 'needle' || w === 'burstlaser') { ctx.fillStyle=wi.col; for(const o of [-5,5])ctx.fillRect(h-12,o-1,L/4,2); }
+    else {ctx.fillStyle='#68768c';ctx.fillRect(-h+5,Wd/2,8,9);}
     return;
   }
   if (w === 'scythe' || w === 'hammer') {
@@ -558,9 +598,13 @@ function drawGunBody(w, wi) {
     case 'boomerang':
       ctx.strokeStyle = wi.col; ctx.lineWidth = 5;
       ctx.beginPath(); ctx.moveTo(-9, -8); ctx.lineTo(0, 4); ctx.lineTo(10, -6); ctx.stroke(); break;
-    case 'shuriken': case 'knives':
-      ctx.strokeStyle = wi.col; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(-7, -7); ctx.lineTo(7, 7); ctx.moveTo(7, -7); ctx.lineTo(-7, 7); ctx.stroke(); break;
+    case 'shuriken':
+      ctx.fillStyle = wi.col; ctx.beginPath();
+      for(let i=0;i<8;i++){const a=i*Math.PI/4,r=i%2?3.5:11;const x=Math.cos(a)*r,y=Math.sin(a)*r;if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.closePath();ctx.fill();
+      ctx.fillStyle='#26313c';ctx.fillRect(-1.5,-1.5,3,3);break;
+    case 'knives':
+      ctx.fillStyle='#53606d';ctx.fillRect(-10,-2.5,7,5);
+      ctx.fillStyle=wi.col;ctx.beginPath();ctx.moveTo(-3,-4);ctx.lineTo(12,0);ctx.lineTo(-3,4);ctx.closePath();ctx.fill();break;
     case 'knife':
       ctx.fillStyle = '#6e4b2a'; ctx.fillRect(-h, -2.5, 9, 5);
       ctx.fillStyle = '#d0d7de'; ctx.beginPath(); ctx.moveTo(-h + 9, -4); ctx.lineTo(h, 0); ctx.lineTo(-h + 9, 4); ctx.closePath(); ctx.fill(); break;
@@ -593,9 +637,16 @@ function drawGunBody(w, wi) {
       ctx.fillStyle = '#6e7681'; ctx.fillRect(-h, -Wd / 2, L, Wd);
       ctx.fillStyle = wi.col; ctx.fillRect(-h + 6, -1.5, L - 8, 3); ctx.fillRect(h - 5, -Wd / 2 - 1, 5, Wd + 2); break;
     default:
-      ctx.fillStyle = '#8b949e'; ctx.fillRect(-h, -Wd / 2, L, Wd);
-      ctx.fillStyle = wi.col; ctx.fillRect(h - 7, -Wd / 2, 7, Wd);
-      ctx.fillStyle = '#6e7681'; ctx.fillRect(-h + 3, Wd / 2, 6, Wd * 0.9 + 2);
+      const short = ['pistol','revolver','deagle','taser','uzi'].includes(w);
+      ctx.fillStyle = '#a5afbd'; ctx.fillRect(-h + (short?0:5), -Wd / 2, L * (short?0.83:0.65), Wd);
+      ctx.fillStyle = '#596574'; ctx.fillRect(h- L*0.35,-2,L*0.35,4);
+      ctx.fillStyle = wi.col; ctx.fillRect(h-5,-Wd/2,5,Wd);
+      ctx.fillStyle = '#6e7681'; ctx.fillRect(-h + (short?2:9), Wd / 2, 6, Wd * 0.9 + 2);
+      if (!short) { ctx.fillStyle='#627184';ctx.fillRect(-h,-Wd/2-1,7,Wd+2); }
+      if (['rifle','ak47','smg','lmg'].includes(w)) {ctx.fillStyle='#3c4653';ctx.fillRect(-1,Wd/2,6,8);}
+      if (['sniper','dmr','antimat'].includes(w)) {ctx.fillStyle='#c9d1d9';ctx.fillRect(-4,-Wd/2-5,12,3);}
+      if (['shotgun','sawedoff','autoshotgun'].includes(w)) {ctx.fillStyle=wi.col;ctx.fillRect(0,2,h,3);}
+
   }
 }
 
@@ -700,34 +751,26 @@ function draw() {
 
   ctx.fillStyle = '#12171f'; ctx.fillRect(0, 0, world.W, world.H);
   ctx.strokeStyle = '#1b2230'; ctx.lineWidth = 1;
-  for (let x = 0; x <= world.W; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, world.H); ctx.stroke(); }
-  for (let y = 0; y <= world.H; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(world.W, y); ctx.stroke(); }
+  for (let x = Math.max(0,Math.floor(camX/50)*50); x <= Math.min(world.W,camX+vw+50); x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, world.H); ctx.stroke(); }
+  for (let y = Math.max(0,Math.floor(camY/50)*50); y <= Math.min(world.H,camY+vh+50); y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(world.W, y); ctx.stroke(); }
   ctx.strokeStyle = '#30363d'; ctx.lineWidth = 4; ctx.strokeRect(0, 0, world.W, world.H);
 
-  ctx.fillStyle = '#30363d';
-  for (const w of world.walls) ctx.fillRect(w.x, w.y, w.w, w.h);
+  for (const w of world.walls) {
+    if(w.x+w.w<camX-20 || w.x>camX+vw+20 || w.y+w.h<camY-20 || w.y>camY+vh+20) continue;
+    ctx.fillStyle=w.outer?'#505c6c':'#35414e'; ctx.fillRect(w.x,w.y,w.w,w.h);
+    ctx.strokeStyle=w.outer?'#8391a4':'#4b5969';ctx.lineWidth=w.outer?3:1.5;ctx.strokeRect(w.x+1,w.y+1,w.w-2,w.h-2);
+  }
 
-  // 바닥 아이템
-  const bob = Math.sin(nowT / 260) * 1.5;
-  const near = nearestGround();
-  ctx.textAlign = 'center'; ctx.font = `${fs}px system-ui`;
+  // Ground loot: only the weapon or item silhouette; no marker circles or labels.
   for (const it of items) {
     const [id, kind, x, y, w] = it;
+    if (x < camX-80 || x > camX+vw+80 || y < camY-80 || y > camY+vh+80) continue;
     const remaining = lootRemaining(it, nowT);
     if (remaining <= 0) continue;
-    const fading = remaining <= 8;
-    const col = itemColor(kind, w);
-    ctx.save();
-    if (fading) ctx.globalAlpha = 0.40 + 0.60 * (0.5 + 0.5 * Math.sin(nowT / 100));
-    ctx.save(); ctx.translate(x, y + bob);
-    ctx.fillStyle = 'rgba(13,17,23,.85)';
-    ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = col; ctx.lineWidth = near && near[0] === id ? 4 : 2.5;
-    ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.stroke();
-    drawIcon(kind === 'gun' ? 'gun' : kind, w, kind === 'gun' ? 0.78 : 1);
-    ctx.restore();
-    outlinedText(kind === 'gun' ? ((weapons[w] && weapons[w].name) || w) : ITEM_NAME[kind], x, y + 36 + fs * 0.2);
-    if (fading) outlinedText(`${Math.ceil(remaining)}s`, x, y - 25);
+    ctx.save(); ctx.translate(x,y);
+    if (remaining <= 8) ctx.globalAlpha = 0.4 + 0.6*(0.5+0.5*Math.sin(nowT/100));
+    ctx.shadowColor='rgba(0,0,0,.9)'; ctx.shadowBlur=3; ctx.shadowOffsetY=2;
+    drawIcon(kind,w,kind==='gun'?1.12:1.2);
     ctx.restore();
   }
 
@@ -763,7 +806,7 @@ function draw() {
     const visual = weapons[key];
     if (visual && visual.style === 'meme') {
       ctx.save(); ctx.translate(b[0], b[1]); ctx.rotate(nowT / 160);
-      drawGlyph(visual.glyph, key === 'amongus' ? 24 : 19, visual.col);
+      drawProp(visual.shape || key, visual.col, key === 'amongus' ? 24 : 19);
       ctx.restore(); continue;
     }
     if (visual && visual.style === 'energy') {
@@ -952,7 +995,7 @@ function drawHud(meP) {
   ctx.fillText(`HP ${Math.max(0, meP.hp)}`, cx, hy + 10);
   if (me.bst > 0) {
     ctx.textAlign = 'left'; ctx.fillStyle = '#e3b341'; ctx.font = '13px system-ui';
-    ctx.fillText(`⚡ ${Math.ceil(me.bst)}s`, cx + barW / 2 + 8, hy + 11);
+    ctx.fillText(`BOOST ${Math.ceil(me.bst)}s`, cx + barW / 2 + 8, hy + 11);
     ctx.textAlign = 'center';
   }
 
@@ -977,10 +1020,11 @@ function drawHud(meP) {
 
   // 줍기 힌트 (인벤토리가 가득 찼을 때)
   const g = nearestGround();
-  if (g && invFull() && !touchMode) {
+  if (g) {
     const nm = g[1] === 'gun' ? ((weapons[g[4]] && weapons[g[4]].name) || g[4]) : ITEM_NAME[g[1]];
     ctx.font = '14px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
-    const t = `E: ${nm}(으)로 교체`;
+    const key = touchMode ? '줍기 버튼' : '[E]';
+    const t = invFull() ? `${key} ${nm} 교체` : `${key} ${nm} 줍기`;
     ctx.strokeText(t, cx, hy - 36); ctx.fillStyle = '#58a6ff'; ctx.fillText(t, cx, hy - 36);
   }
 
@@ -1040,6 +1084,7 @@ function drawTouchUI() {
   }
 }
 
+$('rotate').textContent = '가로 화면으로 돌려주세요';
 setTouchMode(matchMedia('(pointer: coarse)').matches);
 resize();
 requestAnimationFrame(draw);
