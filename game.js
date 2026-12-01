@@ -4,7 +4,15 @@
 const W = 3200, H = 1800, PR = 16, TICK = 30, DT = 1 / TICK, SLOTS = 4;
 
 const EYE = 37, PLAYER_HEIGHT = 48;
-const wallHeight = w => w.outer ? 160 : (w.w >= 40 && w.h >= 40 ? 52 : 105);
+const wallHeight = w => w.height ?? (w.outer ? 160 : (w.w >= 40 && w.h >= 40 ? 52 : 105));
+const STANCES = { stand:{eye:37,height:48,speed:1}, crouch:{eye:23,height:30,speed:.60}, prone:{eye:10,height:15,speed:.30} };
+const COVER = { sandbag:{name:'모래주머니',length:76,depth:24,height:28,hp:210}, woodwall:{name:'나무벽',length:88,depth:14,height:82,hp:145} };
+const stanceOf=p=>STANCES[p.stance]||STANCES.stand;
+const feet=p=>p.z||0, eyeOf=p=>feet(p)+stanceOf(p).eye, topOf=p=>feet(p)+stanceOf(p).height;
+const circleRect=(x,y,w,r)=>Math.hypot(x-clamp(x,w.x,w.x+w.w),y-clamp(y,w.y,w.y+w.h))<r;
+const overlap=(a,b,pad=0)=>a.x-pad<b.x+b.w&&a.x+a.w+pad>b.x&&a.y-pad<b.y+b.h&&a.y+a.h+pad>b.y;
+const MAX_COVER=80, COVER_LIFE=180, JUMP_SPEED=225, GRAVITY=470;
+
 const LOOT_LIFETIME = 120, DROP_LIFETIME = 90;
 const BORDER = 36, PICK_RANGE = 100, INITIAL_LOOT = 360, MAX_LOOT = 480;
 
@@ -132,7 +140,7 @@ const SHORT_GUNS = new Set(['pistol','revolver','deagle','crossbow']);
 function compatible(k,a){const d=ATTACHMENTS[a];return !!d&&RAIL_GUNS.has(k)&&(d.slot==='optic'||(!SHORT_GUNS.has(k)&&(!WEAPONS[k].style||WEAPONS[k].style==='energy'||WEAPONS[k].style==='gun')));}
 function cleanAttachments(k,at){const out={};for(const slot of ['optic','grip','muzzle']){const a=at?.[slot];if(compatible(k,a)&&ATTACHMENTS[a].slot===slot)out[slot]=a;}return out;}
 function attachmentStats(e){const at=cleanAttachments(e?.[0],e?.[2]);let spread=1,recoil=1,quiet=false;for(const a of Object.values(at)){const d=ATTACHMENTS[a];spread*=d.spread||1;recoil*=d.recoil||1;quiet ||= !!d.quiet;}return {spread,recoil,quiet};}
-const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite'];
+const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite', 'sandbag', 'woodwall'];
 const FUSE = { smoke: 1.0, grenade: 2.2, dynamite: 3.0, flash: 1.2, molotov: 1.3 };
 const WNAME = { grenade: '수류탄', mine: '지뢰', ball: '야구공', molotov: '화염병', dynamite: '다이너마이트' };
 for (const k in WEAPONS) WNAME[k] = WEAPONS[k].name;
@@ -146,7 +154,7 @@ const LOOT = [
   ['plasma', 4], ['burstlaser', 4], ['frost', 5], ['hammer', 4], ['scythe', 4], ['ricochet', 5],
   ['bonk', 5], ['slipper', 6], ['chicken', 6], ['banana', 6], ['amongus', 4], ['ohio', 5], ['rock', 5], ['cola', 6], ['keyboard', 5], ['fish', 5],
   ['chair', 5], ['stop_sign', 5], ['spoon', 5], ['broom', 5], ['toiletbrush', 5], ['poolnoodle', 5], ['guitar', 5], ['brick', 5], ['trafficcone', 5], ['spear', 3], ['axe', 3], ['toaster', 5], ['watergun', 5], ['pizza', 5], ['rubberduck', 5], ['soap', 5], ['remote', 5], ['pulse', 5], ['nova', 3], ['needle', 5],
-  ['medkit', 9], ['drink', 7], ['mine', 6], ['grenade', 8], ['smoke', 4], ['molotov', 6], ['flash', 5], ['dynamite', 3],
+  ['medkit', 9], ['drink', 7], ['mine', 6], ['grenade', 8], ['smoke', 4], ['molotov', 6], ['flash', 5], ['dynamite', 3], ['sandbag', 13], ['woodwall', 11],
 ];
 for(const [k,a] of Object.entries(ATTACHMENTS))LOOT.push([k,a.weight]);
 const LOOT_TOTAL = LOOT.reduce((s, e) => s + e[1], 0);
@@ -188,11 +196,12 @@ function heightInterval(z0,dz,lo,hi) {
   const a=(lo-z0)/dz,b=(hi-z0)/dz,enter=Math.max(0,Math.min(a,b)),exit=Math.min(1,Math.max(a,b));
   return enter<=exit ? [enter,exit] : null;
 }
-function pushOut(p) {
+function pushOut(p, walls = WALLS) {
   p.x = clamp(p.x, BORDER + PR, W - BORDER - PR);
   p.y = clamp(p.y, BORDER + PR, H - BORDER - PR);
   for (let it = 0; it < 3; it++) {
-    for (const w of WALLS) {
+    for (const w of walls) {
+      if (!w.outer && feet(p) >= wallHeight(w)-.01) continue;
       const cx = clamp(p.x, w.x, w.x + w.w), cy = clamp(p.y, w.y, w.y + w.h);
       const dx = p.x - cx, dy = p.y - cy, d2 = dx * dx + dy * dy;
       if (d2 >= PR * PR) continue;
@@ -218,14 +227,15 @@ class Game {
     this.t = 0; this.tickN = 0; this.nextId = 1; this.nextItemId = 1; this.itemsVer = 1;
     this.players = new Map();
     this.bullets = []; this.items = []; this.mines = []; this.gren = []; this.smokes = []; this.fires = [];
-    this.ev = []; this.feedQ = [];
+    this.ev = []; this.feedQ = []; this.covers=[]; this.nextCoverId=1;
     for (let i = 0; i < INITIAL_LOOT; i++) this.spawnLoot();
     // 최초 아이템 만료 시점을 분산해 맵이 동시에 비지 않게 한다.
     for (const it of this.items) it.expiresAt = rnd(90, LOOT_LIFETIME);
   }
 
+  get walls(){return [...WALLS,...this.covers];}
   worldInfo() {
-    return { W, H, walls: WALLS.map(w=>({...w,height:wallHeight(w)})), playerR: PR, eye: EYE, playerHeight: PLAYER_HEIGHT, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS, attachments: ATTACHMENTS, compatible: Object.fromEntries(Object.keys(WEAPONS).map(k=>[k,Object.keys(ATTACHMENTS).filter(a=>compatible(k,a))])) };
+    return { W, H, walls: WALLS.map(w=>({...w,height:wallHeight(w)})), playerR: PR, eye: EYE, playerHeight: PLAYER_HEIGHT, coverTypes:COVER, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS, attachments: ATTACHMENTS, compatible: Object.fromEntries(Object.keys(WEAPONS).map(k=>[k,Object.keys(ATTACHMENTS).filter(a=>compatible(k,a))])) };
   }
   feed(msg) { this.feedQ.push(msg); }
   takeFeed() { const f = this.feedQ; this.feedQ = []; return f; }
@@ -235,7 +245,7 @@ class Game {
     const p = {
       id: this.nextId++, name, x: 0, y: 0, a: 0, hp: 100, alive: true, score: 0, deaths: 0,
       inv: [0, 0, 0, 0], sel: 0, rl: 0, rd: 0, use: null, bst: 0, cd: 0, kvx: 0, kvy: 0,
-      respawnAt: 0, prot: 2, dirty: true, stun: 0, blind: 0,
+      respawnAt: 0, prot: 2, dirty: true, stun: 0, blind: 0, z:0, vz:0, stance:"stand", grounded:true,
       in: { mx: 0, my: 0, shoot: false, angle: 0, slot: 0, reload: false, use: false, pick: false, drop: false },
     };
     this.place(p);
@@ -260,12 +270,12 @@ class Game {
       if (md > bd) { bd = md; best = [x, y]; }
     }
     if (!best) best = [W / 2, 100];
-    p.x = best[0]; p.y = best[1];
+    p.x = best[0]; p.y = best[1]; p.z=0;p.vz=0;p.stance="stand";p.grounded=true;
     this.ensureNearbyWeapon(p);
   }
   isFree(x, y, m) {
     if (x < BORDER + m || x > W - BORDER - m || y < BORDER + m || y > H - BORDER - m) return false;
-    for (const w of WALLS) {
+    for (const w of this.walls) {
       const cx = clamp(x, w.x, w.x + w.w), cy = clamp(y, w.y, w.y + w.h);
       if (Math.hypot(x - cx, y - cy) < m) return false;
     }
@@ -282,6 +292,7 @@ class Game {
     if (l > 1) { mx /= l; my /= l; }
     i.mx = mx; i.my = my; i.shoot = !!m.shoot; i.angle = Math.atan2(Math.sin(num(m.angle, i.angle)), Math.cos(num(m.angle, i.angle)));
     i.pitch = clamp(num(m.pitch), -1.48, 1.48); i.ads = !!m.ads;
+    if(Object.hasOwn(STANCES,m.stance))i.stance=m.stance; if(m.jump)i.jump=true;
     i.slot = clamp(num(m.slot) | 0, 0, SLOTS - 1);
     if (m.reload) i.reload = true;
     if (m.use) i.use = true;
@@ -330,14 +341,14 @@ class Game {
   }
   // Keep the unarmed start, but make a weapon accessible near each spawn.
   ensureNearbyWeapon(p) {
-    if (this.items.some(it => it.kind === 'gun' && this.t >= it.cd && Math.hypot(it.x - p.x, it.y - p.y) < PICK_RANGE && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, PR)))) return;
+    if (this.items.some(it => it.kind === 'gun' && this.t >= it.cd && Math.hypot(it.x - p.x, it.y - p.y) < PICK_RANGE && !this.walls.some(w => segRect(p.x, p.y, it.x, it.y, w, PR)))) return;
     const starters = ['pistol', 'revolver', 'smg', 'rifle', 'shotgun', 'uzi', 'ak47', 'knife', 'bat', 'chicken', 'banana', 'slipper', 'fish', 'keyboard'];
     const key = starters[Math.floor(Math.random() * starters.length)];
     for (let n = 0; n < 32; n++) {
       const a = rnd(0, Math.PI * 2), d = rnd(48, 90);
       const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d;
       if (x < 30 || x > W - 30 || y < 30 || y > H - 30 || !this.isFree(x, y, 26)) continue;
-      if (WALLS.some(w => segRect(p.x, p.y, x, y, w, PR))) continue;
+      if (this.walls.some(w => segRect(p.x, p.y, x, y, w, PR))) continue;
       this.addItem('gun', x, y, key, WEAPONS[key].mag);
       return;
     }
@@ -357,10 +368,10 @@ class Game {
   manualPick(p) {
     let bi = -1, bd = PICK_RANGE;
     this.items.forEach((it, k) => {
-      if (this.t < it.cd) return;
+      if (this.t < it.cd || feet(p)>45) return;
       if(it.kind==='attachment'){const e=p.inv[p.sel],a=ATTACHMENTS[it.w];if(!Array.isArray(e)||!compatible(e[0],it.w)||e[2]?.[a.slot]===it.w)return;}
       const d = Math.hypot(it.x - p.x, it.y - p.y);
-      if (d < bd && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, 0))) { bd = d; bi = k; }
+      if (d < bd && !this.walls.some(w => segRect(p.x, p.y, it.x, it.y, w, 0))) { bd = d; bi = k; }
     });
     if (bi < 0) return;
     const it=this.items[bi];
@@ -405,10 +416,22 @@ class Game {
       p.use = { l: USE_TIME[e], d: USE_TIME[e], k: e, slot: p.sel }; p.dirty = true;
       return;
     }
+    if(COVER[e]){if(this.placeCover(p,e)){p.inv[p.sel]=0;p.dirty=true;}return;}
     p.inv[p.sel] = 0; p.dirty = true;
     if (e === 'mine') this.plantMine(p);
     else this.throwGren(p, e);
   }
+  placeCover(p,kind){
+    const d=COVER[kind]; if(!d||!p.grounded||p.stun>0||this.covers.length>=MAX_COVER||this.covers.filter(w=>w.owner===p.id).length>=8)return false;
+    const a=p.a,x=p.x+Math.cos(a)*78,y=p.y+Math.sin(a)*78;
+    const vertical=Math.abs(Math.cos(a))>=Math.abs(Math.sin(a));
+    const w=vertical?d.depth:d.length,h=vertical?d.length:d.depth;
+    const c={id:this.nextCoverId,kind,x:x-w/2,y:y-h/2,w,h,height:d.height,hp:d.hp,maxHp:d.hp,owner:p.id,expiresAt:this.t+COVER_LIFE};
+    if(c.x<BORDER+5||c.y<BORDER+5||c.x+c.w>W-BORDER-5||c.y+c.h>H-BORDER-5||this.walls.some(b=>overlap(c,b,3))||[...this.players.values()].some(q=>q.alive&&circleRect(q.x,q.y,c,PR+3)))return false;
+    if(this.blocked(p.x,p.y,x,y,eyeOf(p),d.height/2))return false;
+    this.nextCoverId++;this.covers.push(c);this.ev.push({k:'build',x,y,kind,id:p.id});return true;
+  }
+  damageCover(c,amt){if(!c||!c.kind||!this.covers.includes(c))return;c.hp-=Math.max(0,amt);if(c.hp<=0){this.covers=this.covers.filter(w=>w!==c);this.ev.push({k:'breakcover',x:c.x+c.w/2,y:c.y+c.h/2,z:c.height/2,kind:c.kind});}}
   finishUse(p) {
     const u = p.use; p.use = null;
     if (!u || p.inv[u.slot] !== u.k) return;
@@ -433,12 +456,12 @@ class Game {
     const stats=attachmentStats(p.inv[p.sel]);
     const n = wi.pel || 1;
     for (let k = 0; k < n; k++) {
-      const spread = wi.spread * (p.in.ads ? 0.42 : 1) * stats.spread;
+      const spread = wi.spread * (p.in.ads ? 0.42 : 1) * stats.spread * (p.grounded? (p.stance==='prone'?.68:p.stance==='crouch'?.82:1):1.8);
       const a = p.a + (Math.random() * 2 - 1) * spread;
       const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       const b = {
         x: p.x, y: p.y,
-        vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: EYE, vz: Math.sin(pitch)*wi.spd,
+        vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: eyeOf(p), vz: Math.sin(pitch)*wi.spd,
         w: key, vis: key, owner: p.id, dmg: wi.dmg, life: wi.life, r: wi.rr || 3, kind: wi.kind || 'bullet', hit: new Set(), kb: wi.kb || 0, bounces: 0, bounceLimit: wi.bounceLimit || 2,
         pierce: !!wi.pierce, thru: !!wi.thru, stun: wi.stun || 0, quiet: !!wi.quiet,
       };
@@ -450,7 +473,7 @@ class Game {
       if (key === 'boomerang') { b.phase = 'out'; b.dist = 0; b.maxd = 430; b.spd = wi.spd; b.r = 9; }
       this.bullets.push(b);
     }
-    this.ev.push({ k: 'shot', id: p.id, w: key, x: p.x, y: p.y, a: p.a, recoil:stats.recoil, quiet:stats.quiet });
+    this.ev.push({ k: 'shot', id: p.id, w: key, x: p.x, y: p.y, a: p.a, recoil:stats.recoil, quiet:stats.quiet, z:eyeOf(p), pitch:p.pitch||0 });
   }
   beginMelee(p,wi,key,entry){
     const duration=wi.rate, delay=wi.fast?.033:Math.max(.07,Math.min(.28,duration*.36));
@@ -469,14 +492,16 @@ class Game {
       const angle=Math.abs(wrapAng(Math.atan2(dy,dx)-p.a));
       const tolerance=Math.asin(Math.min(.95,PR/Math.max(PR,d)));
       if(angle>Math.min(.82,arc*.55)+tolerance*.55)continue;
-      const z=EYE+Math.tan(p.pitch||0)*Math.max(8,d-PR*.65);
-      if(z< -6||z>PLAYER_HEIGHT+8)continue;
-      if (this.blocked(p.x, p.y, q.x, q.y)) continue;
+      const z=eyeOf(p)+Math.tan(p.pitch||0)*Math.max(8,d-PR*.65);
+      if(z<feet(q)-6||z>topOf(q)+8)continue;
+      if (this.blocked(p.x, p.y, q.x, q.y,eyeOf(p),z)) continue;
       hit.add(q.id);
       q.kvx += dx / (d || 1) * kb; q.kvy += dy / (d || 1) * kb;
       if (wi.stun) q.stun = Math.max(q.stun, wi.stun);
       this.damage(q, md, p.id, key, q.x, q.y);
     }
+    const ex=p.x+Math.cos(p.a)*range,ey=p.y+Math.sin(p.a)*range;
+    let wall=null;for(const w of this.walls){const r=segRect(p.x,p.y,ex,ey,w);if(!r)continue;const z=eyeOf(p)+Math.tan(p.pitch||0)*range*r.t;if(z>=0&&z<=wallHeight(w)&&(!wall||r.t<wall.t))wall={w,t:r.t};}if(wall?.w.kind)this.damageCover(wall.w,md);
     return hit;
   }
   swing(p, held, wi) {
@@ -487,13 +512,13 @@ class Game {
       const a = p.a + (Math.random() * 2 - 1) * spread;
       const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       this.bullets.push({
-        x: p.x, y: p.y, vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: EYE, vz: Math.sin(pitch)*wi.spd,
+        x: p.x, y: p.y, vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: eyeOf(p), vz: Math.sin(pitch)*wi.spd,
         w: 'bat', vis: 'ball', owner: p.id, dmg: wi.dmg, life: wi.life, r: 5, kind: 'ball', hit, kb: 380, bounces: 0,
       });
     }
   }
-  blocked(x0, y0, x1, y1) {
-    for (const w of WALLS) if (segRect(x0, y0, x1, y1, w)) return true;
+  blocked(x0, y0, x1, y1, z0=0,z1=0) {
+    for (const w of this.walls){const r=segRect(x0,y0,x1,y1,w),h=heightInterval(z0,z1-z0,0,wallHeight(w));if(r&&h&&Math.max(r.t,h[0])<=Math.min(r.end,h[1]))return true;}
     return false;
   }
   hitPlayer(b, p, hx, hy) {
@@ -521,12 +546,13 @@ class Game {
     this.ev.push({ k: 'boom', x, y, r, w, z });
     for (const p of [...this.players.values()]) {
       if (!p.alive || p.prot > 0) continue;
-      const d = Math.hypot(p.x - x, p.y - y, Math.max(0,z-PLAYER_HEIGHT));
-      if (d > r + PR || this.blocked(x, y, p.x, p.y)) continue;
+      const d = Math.hypot(p.x - x, p.y - y, Math.max(0,z-topOf(p),feet(p)-z));
+      if (d > r + PR || this.blocked(x, y, p.x, p.y,z,feet(p)+stanceOf(p).height*.5)) continue;
       const f = 1 - 0.65 * Math.min(1, d / r), l = d || 1;
       p.kvx += (p.x - x) / l * 320 * f; p.kvy += (p.y - y) / l * 320 * f;
       this.damage(p, Math.round(dmg * f * (p.id === by ? 0.6 : 1)), by, w, p.x, p.y);
     }
+    for(const c of [...this.covers]){const d=Math.hypot(c.x+c.w/2-x,c.y+c.h/2-y);if(d<r)this.damageCover(c,dmg*(1-d/r*.7));}
     const chain = this.mines.filter((m) => Math.hypot(m.x - x, m.y - y) < r * 0.9);
     if (chain.length) {
       this.mines = this.mines.filter((m) => !chain.includes(m));
@@ -537,6 +563,7 @@ class Game {
   /* ---------- 틱 ---------- */
   step() {
     this.t += DT; this.tickN++;
+    this.covers=this.covers.filter(w=>this.t<w.expiresAt);
     const countBefore = this.items.length;
     this.items = this.items.filter(it => this.t < it.expiresAt);
     if (this.items.length !== countBefore) this.itemsVer++;
@@ -563,13 +590,16 @@ class Game {
     const i = p.in;
     if (!p.alive) {
       if (this.t >= p.respawnAt) this.respawn(p);
-      i.reload = i.use = i.pick = i.drop = false; i.detach=null;
+      i.reload = i.use = i.pick = i.drop = i.jump = false; i.detach=null; i.stance="stand";
       return;
     }
     if (p.prot > 0) p.prot -= DT;
     if (p.stun > 0) p.stun -= DT;
     if (p.blind > 0) p.blind -= DT;
     p.a = i.angle; p.pitch = i.pitch || 0;
+    if(p.grounded&&i.stance&&STANCES[i.stance])p.stance=i.stance;
+    if(i.jump&&p.grounded&&p.stun<=0&&p.stance!=='prone'){p.stance='stand';i.stance='stand';p.vz=JUMP_SPEED;p.grounded=false;}
+    i.jump=false;
     if (i.slot !== p.sel) { p.sel = i.slot; p.rl = 0; p.use = null; p.cd = Math.max(p.cd, 0.2); p.dirty = true; }
     p.cd -= DT;
     if (i.detach) this.detach(p,i.detach);i.detach=null;
@@ -602,11 +632,18 @@ class Game {
     }
 
     const hw = Array.isArray(held) ? WEAPONS[held[0]] : null;
-    const sp = 230 * (p.bst > 0 ? 1.4 : 1) * (p.use ? 0.6 : 1) * (p.stun > 0 ? 0.2 : 1) * (hw && hw.slow && i.shoot ? hw.slow : 1) * (i.ads && hw && hw.kind !== "melee" ? 0.72 : 1);
+    const sp = 230 * stanceOf(p).speed * (p.grounded?1:.83) * (p.bst > 0 ? 1.4 : 1) * (p.use ? 0.6 : 1) * (p.stun > 0 ? 0.2 : 1) * (hw && hw.slow && i.shoot ? hw.slow : 1) * (i.ads && hw && hw.kind !== "melee" ? 0.72 : 1);
     p.x += (i.mx * sp + p.kvx) * DT; p.y += (i.my * sp + p.kvy) * DT;
     const dec = Math.exp(-7 * DT); p.kvx *= dec; p.kvy *= dec;
     if (p.bst > 0) { p.bst = Math.max(0, p.bst - DT); if (p.bst === 0) p.dirty = true; }
-    pushOut(p);
+    // Horizontal collisions respect the player's feet; low cover can be jumped onto.
+    pushOut(p,this.walls);
+    let support=0;for(const w of this.walls)if(!w.outer&&circleRect(p.x,p.y,w,PR*.65)&&wallHeight(w)<=feet(p)+.1)support=Math.max(support,wallHeight(w));
+    if(p.grounded&&feet(p)>support+.1)p.grounded=false;
+    if(!p.grounded){const oldZ=feet(p);p.vz-=GRAVITY*DT;let z=oldZ+p.vz*DT;let floor=0;
+      if(p.vz<=0)for(const w of this.walls)if(!w.outer&&circleRect(p.x,p.y,w,PR*.65)&&oldZ>=wallHeight(w)-.1&&z<=wallHeight(w))floor=Math.max(floor,wallHeight(w));
+      if(z<=floor&&p.vz<=0){p.z=floor;p.vz=0;p.grounded=true;}else p.z=Math.max(0,z);
+    }
 
 
   }
@@ -624,19 +661,19 @@ class Game {
         const o = this.players.get(b.owner);
         if (!o || !o.alive) return false;
         const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy) || 1;
-        if (Math.hypot(d, (b.z ?? EYE)-EYE) < 26) { this.refund(b); return false; }
-        const dz = EYE-(b.z ?? EYE), len=Math.hypot(dx,dy,dz)||1; b.vx=dx/len*b.spd*1.15; b.vy=dy/len*b.spd*1.15; b.vz=dz/len*b.spd*1.15;
+        if (Math.hypot(d, (b.z ?? EYE)-eyeOf(o)) < 26) { this.refund(b); return false; }
+        const dz = eyeOf(o)-(b.z ?? EYE), len=Math.hypot(dx,dy,dz)||1; b.vx=dx/len*b.spd*1.15; b.vy=dy/len*b.spd*1.15; b.vz=dz/len*b.spd*1.15;
       }
     }
     const x0 = b.x, y0 = b.y, x1 = x0 + b.vx * DT, y1 = y0 + b.vy * DT, dx = x1 - x0, dy = y1 - y0;
     const z0=b.z ?? EYE, dz=(b.vz || 0)*DT, z1=z0+dz;
     let best = z1 < 0 ? {t:clamp(-z0/(dz||-1),0,1),ground:true,nx:0,ny:0} : null;
     {
-      for (const w of WALLS) {
+      for (const w of this.walls) {
         if (b.thru && !w.outer) continue;
         const r = segRect(x0, y0, x1, y1, w, b.r * 0.5);
         const h=heightInterval(z0,dz,-b.r,wallHeight(w)+b.r);
-        if(r&&h){const t=Math.max(r.t,h[0]);if(t<=Math.min(r.end,h[1])&&(!best||t<best.t))best={t,nx:r.nx,ny:r.ny,top:t>r.t+1e-6};}
+        if(r&&h){const t=Math.max(r.t,h[0]);if(t<=Math.min(r.end,h[1])&&(!best||t<best.t))best={t,nx:r.nx,ny:r.ny,top:t>r.t+1e-6,wall:w};}
       }
     }
     const wallT = best ? best.t : Infinity;
@@ -646,7 +683,7 @@ class Game {
       const center=((p.x-x0)*dx+(p.y-y0)*dy)/l2, radius=PR+b.r;
       const perpendicular=(p.x-x0-dx*center)**2+(p.y-y0-dy*center)**2;
       if(perpendicular>radius*radius)continue;
-      const span=Math.sqrt(Math.max(0,radius*radius-perpendicular)/l2),height=heightInterval(z0,dz,-b.r,PLAYER_HEIGHT+b.r);
+      const span=Math.sqrt(Math.max(0,radius*radius-perpendicular)/l2),height=heightInterval(z0,dz,feet(p)-b.r,topOf(p)+b.r);
       if(!height)continue;const t=Math.max(0,center-span,height[0]);if(t>Math.min(1,center+span,height[1]))continue;
       if (b.pierce) { if (t < wallT) { b.hit.add(p.id); this.hitPlayer(b, p, x0 + dx * t, y0 + dy * t); } continue; }
       if (!best || t < best.t) best = { t, player: p };
@@ -663,7 +700,8 @@ class Game {
       if (b.kind === 'boomerang') { b.hit.add(p.id); b.x = x1; b.y = y1; b.z=z1; return true; }
       return false;
     }
-    this.ev.push({ k: 'wall', x: hx, y: hy });
+    this.ev.push({ k: 'wall', x: hx, y: hy, z:b.z, material:best.wall?.kind||'stone' });
+    if(best.wall?.kind&&b.kind!=='rocket')this.damageCover(best.wall,b.dmg);
     if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w, b.z ?? EYE); return false; }
     if (b.kind === 'ball') {
       if (++b.bounces > (b.bounceLimit || 2)) return false;
@@ -711,7 +749,7 @@ class Game {
       const f = Math.exp(-2.4 * DT); g.vx *= f; g.vy *= f;
       const nx = g.x + g.vx * DT, ny = g.y + g.vy * DT;
       let hit = null;
-      for (const w of WALLS) {
+      for (const w of this.walls) {
         const r = segRect(g.x, g.y, nx, ny, w, 5);
         if (r && (!hit || r.t < hit.t)) hit = r;
       }
@@ -730,7 +768,7 @@ class Game {
       if (m.arm > 0) continue;
       for (const p of this.players.values()) {
         if (!p.alive || p.prot > 0 || (p.id === m.owner && m.safe > 0)) continue;
-        if (Math.hypot(p.x - m.x, p.y - m.y) < 26) { boom.push(m); break; }
+        if (feet(p)<12&&Math.hypot(p.x - m.x, p.y - m.y) < 26) { boom.push(m); break; }
       }
     }
     if (!boom.length) return;
@@ -743,13 +781,14 @@ class Game {
     const players = [];
     for (const p of this.players.values()) {
       players.push({
-        id: p.id, name: p.name, x: r1(p.x), y: r1(p.y), a: r2(p.a), pitch:r2(p.pitch || 0), hp: Math.max(0, Math.ceil(p.hp)), alive: p.alive, st: p.stun > 0 ? 1 : 0,
+        id: p.id, name: p.name, x: r1(p.x), y: r1(p.y), a: r2(p.a), pitch:r2(p.pitch || 0), z:r1(feet(p)), eye:r1(eyeOf(p)), stance:p.stance||'stand', grounded:!!p.grounded, hp: Math.max(0, Math.ceil(p.hp)), alive: p.alive, st: p.stun > 0 ? 1 : 0,
         rt: p.alive ? 0 : Math.max(0, r1(p.respawnAt - this.t)), score: p.score, deaths: p.deaths,
         h: p.alive ? this.heldKey(p) : '', at: cleanAttachments(this.heldKey(p),p.inv[p.sel]?.[2]), sw:p.swing? r2(Math.max(0,p.swing.end-this.t)):0, bst: p.bst > 0 ? 1 : 0, u: p.use ? 1 : 0,
       });
     }
     const out = {
       players,
+      covers:this.covers.map(c=>({id:c.id,kind:c.kind,x:r1(c.x),y:r1(c.y),w:c.w,h:c.h,height:c.height,hp:Math.ceil(c.hp),maxHp:c.maxHp,ttl:Math.ceil(c.expiresAt-this.t)})),
       bullets: this.bullets.map((b) => [r1(b.x), r1(b.y), b.vis, r1(b.z ?? EYE), r1(b.vx), r1(b.vy), r1(b.vz || 0)]),
       mines: this.mines.map((m) => [r1(m.x), r1(m.y), m.arm <= 0 ? 1 : 0]),
       gr: this.gren.map((g) => [r1(g.x), r1(g.y), g.kind]),
