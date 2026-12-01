@@ -3,6 +3,8 @@
 
 const W = 3200, H = 1800, PR = 16, TICK = 30, DT = 1 / TICK, SLOTS = 4;
 
+const EYE = 37, PLAYER_HEIGHT = 48;
+const wallHeight = w => w.outer ? 160 : (w.w >= 40 && w.h >= 40 ? 52 : 105);
 const LOOT_LIFETIME = 120, DROP_LIFETIME = 90;
 const BORDER = 36, PICK_RANGE = 100, INITIAL_LOOT = 360, MAX_LOOT = 480;
 
@@ -159,9 +161,14 @@ function segRect(x0, y0, x1, y1, r, pad = 0) {
     if (t2 < tmax) tmax = t2;
     if (tmin > tmax) return null;
   }
-  return { t: tmin, nx, ny };
+  return { t: tmin, end: tmax, nx, ny };
 }
 
+function heightInterval(z0,dz,lo,hi) {
+  if(Math.abs(dz)<1e-9) return z0>=lo && z0<=hi ? [0,1] : null;
+  const a=(lo-z0)/dz,b=(hi-z0)/dz,enter=Math.max(0,Math.min(a,b)),exit=Math.min(1,Math.max(a,b));
+  return enter<=exit ? [enter,exit] : null;
+}
 function pushOut(p) {
   p.x = clamp(p.x, BORDER + PR, W - BORDER - PR);
   p.y = clamp(p.y, BORDER + PR, H - BORDER - PR);
@@ -199,7 +206,7 @@ class Game {
   }
 
   worldInfo() {
-    return { W, H, walls: WALLS, playerR: PR, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS };
+    return { W, H, walls: WALLS.map(w=>({...w,height:wallHeight(w)})), playerR: PR, eye: EYE, playerHeight: PLAYER_HEIGHT, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS };
   }
   feed(msg) { this.feedQ.push(msg); }
   takeFeed() { const f = this.feedQ; this.feedQ = []; return f; }
@@ -254,7 +261,8 @@ class Game {
     const i = p.in;
     let mx = num(m.mx), my = num(m.my); const l = Math.hypot(mx, my);
     if (l > 1) { mx /= l; my /= l; }
-    i.mx = mx; i.my = my; i.shoot = !!m.shoot; i.angle = num(m.angle, i.angle);
+    i.mx = mx; i.my = my; i.shoot = !!m.shoot; i.angle = Math.atan2(Math.sin(num(m.angle, i.angle)), Math.cos(num(m.angle, i.angle)));
+    i.pitch = clamp(num(m.pitch), -1.35, 1.35); i.ads = !!m.ads;
     i.slot = clamp(num(m.slot) | 0, 0, SLOTS - 1);
     if (m.reload) i.reload = true;
     if (m.use) i.use = true;
@@ -391,16 +399,18 @@ class Game {
   fire(p, key, wi) {
     const n = wi.pel || 1;
     for (let k = 0; k < n; k++) {
-      const a = p.a + (Math.random() * 2 - 1) * wi.spread;
+      const spread = wi.spread * (p.in.ads ? 0.42 : 1);
+      const a = p.a + (Math.random() * 2 - 1) * spread;
+      const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       const b = {
         x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8,
-        vx: Math.cos(a) * wi.spd, vy: Math.sin(a) * wi.spd,
+        vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: EYE, vz: Math.sin(pitch)*wi.spd,
         w: key, vis: key, owner: p.id, dmg: wi.dmg, life: wi.life, r: wi.rr || 3, kind: wi.kind || 'bullet', hit: new Set(), kb: wi.kb || 0, bounces: 0, bounceLimit: wi.bounceLimit || 2,
         pierce: !!wi.pierce, thru: !!wi.thru, stun: wi.stun || 0, quiet: !!wi.quiet,
       };
       if (wi.fan) { // 부채꼴 발사 (표창)
         const ang = p.a + (k - (n - 1) / 2) * wi.fan;
-        b.vx = Math.cos(ang) * wi.spd; b.vy = Math.sin(ang) * wi.spd;
+        b.vx = Math.cos(ang) * wi.spd * Math.cos(pitch); b.vy = Math.sin(ang) * wi.spd * Math.cos(pitch);
       }
       if (wi.kind === 'rocket') { b.radius = wi.radius; b.r = 5; }
       if (key === 'boomerang') { b.phase = 'out'; b.dist = 0; b.maxd = 430; b.spd = wi.spd; b.r = 9; }
@@ -415,7 +425,7 @@ class Game {
     for (const q of [...this.players.values()]) {
       if (q === p || !q.alive || q.prot > 0) continue;
       const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
-      if (d > range || Math.abs(wrapAng(Math.atan2(dy, dx) - p.a)) > arc) continue;
+      if (Math.abs(p.pitch || 0) > 1.05 || d > range || Math.abs(wrapAng(Math.atan2(dy, dx) - p.a)) > arc) continue;
       if (this.blocked(p.x, p.y, q.x, q.y)) continue;
       hit.add(q.id);
       q.kvx += dx / (d || 1) * kb; q.kvy += dy / (d || 1) * kb;
@@ -428,9 +438,11 @@ class Game {
     const hit = this.melee(p, wi, 'bat');
     if (held[1] > 0) {
       held[1]--; p.dirty = true;
-      const a = p.a + (Math.random() * 2 - 1) * wi.spread;
+      const spread = wi.spread * (p.in.ads ? 0.42 : 1);
+      const a = p.a + (Math.random() * 2 - 1) * spread;
+      const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       this.bullets.push({
-        x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8, vx: Math.cos(a) * wi.spd, vy: Math.sin(a) * wi.spd,
+        x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8, vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: EYE, vz: Math.sin(pitch)*wi.spd,
         w: 'bat', vis: 'ball', owner: p.id, dmg: wi.dmg, life: wi.life, r: 5, kind: 'ball', hit, kb: 380, bounces: 0,
       });
     }
@@ -460,11 +472,11 @@ class Game {
     if (killer && killer !== t) { killer.score++; this.feed(`${killer.name} ▸ ${t.name}  [${WNAME[w] || w}]`); }
     else this.feed(`${t.name} 자폭 [${WNAME[w] || w}]`);
   }
-  explode(x, y, r, dmg, by, w) {
-    this.ev.push({ k: 'boom', x, y, r, w });
+  explode(x, y, r, dmg, by, w, z=0) {
+    this.ev.push({ k: 'boom', x, y, r, w, z });
     for (const p of [...this.players.values()]) {
       if (!p.alive || p.prot > 0) continue;
-      const d = Math.hypot(p.x - x, p.y - y);
+      const d = Math.hypot(p.x - x, p.y - y, Math.max(0,z-PLAYER_HEIGHT));
       if (d > r + PR || this.blocked(x, y, p.x, p.y)) continue;
       const f = 1 - 0.65 * Math.min(1, d / r), l = d || 1;
       p.kvx += (p.x - x) / l * 320 * f; p.kvy += (p.y - y) / l * 320 * f;
@@ -512,7 +524,7 @@ class Game {
     if (p.prot > 0) p.prot -= DT;
     if (p.stun > 0) p.stun -= DT;
     if (p.blind > 0) p.blind -= DT;
-    p.a = i.angle;
+    p.a = i.angle; p.pitch = i.pitch || 0;
     if (i.slot !== p.sel) { p.sel = i.slot; p.rl = 0; p.use = null; p.cd = Math.max(p.cd, 0.2); p.dirty = true; }
     p.cd -= DT;
     if (i.drop) this.dropHeld(p);
@@ -544,7 +556,7 @@ class Game {
     }
 
     const hw = Array.isArray(held) ? WEAPONS[held[0]] : null;
-    const sp = 230 * (p.bst > 0 ? 1.4 : 1) * (p.use ? 0.6 : 1) * (p.stun > 0 ? 0.2 : 1) * (hw && hw.slow && i.shoot ? hw.slow : 1);
+    const sp = 230 * (p.bst > 0 ? 1.4 : 1) * (p.use ? 0.6 : 1) * (p.stun > 0 ? 0.2 : 1) * (hw && hw.slow && i.shoot ? hw.slow : 1) * (i.ads && hw && hw.kind !== "melee" ? 0.72 : 1);
     p.x += (i.mx * sp + p.kvx) * DT; p.y += (i.my * sp + p.kvy) * DT;
     const dec = Math.exp(-7 * DT); p.kvx *= dec; p.kvy *= dec;
     if (p.bst > 0) { p.bst = Math.max(0, p.bst - DT); if (p.bst === 0) p.dirty = true; }
@@ -556,7 +568,7 @@ class Game {
   stepBullet(b) {
     b.life -= DT;
     if (b.life <= 0) {
-      if (b.kind === 'rocket') this.explode(b.x, b.y, b.radius, b.dmg, b.owner, b.w);
+      if (b.kind === 'rocket') this.explode(b.x, b.y, b.radius, b.dmg, b.owner, b.w, b.z ?? EYE);
       if (b.kind === 'boomerang') this.refund(b);
       return false;
     }
@@ -566,45 +578,50 @@ class Game {
         const o = this.players.get(b.owner);
         if (!o || !o.alive) return false;
         const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy) || 1;
-        if (d < 26) { this.refund(b); return false; }
-        b.vx = dx / d * b.spd * 1.15; b.vy = dy / d * b.spd * 1.15;
+        if (Math.hypot(d, (b.z ?? EYE)-EYE) < 26) { this.refund(b); return false; }
+        const dz = EYE-(b.z ?? EYE), len=Math.hypot(dx,dy,dz)||1; b.vx=dx/len*b.spd*1.15; b.vy=dy/len*b.spd*1.15; b.vz=dz/len*b.spd*1.15;
       }
     }
     const x0 = b.x, y0 = b.y, x1 = x0 + b.vx * DT, y1 = y0 + b.vy * DT, dx = x1 - x0, dy = y1 - y0;
-    let best = null;
+    const z0=b.z ?? EYE, dz=(b.vz || 0)*DT, z1=z0+dz;
+    let best = z1 < 0 ? {t:clamp(-z0/(dz||-1),0,1),ground:true,nx:0,ny:0} : null;
     {
       for (const w of WALLS) {
         if (b.thru && !w.outer) continue;
         const r = segRect(x0, y0, x1, y1, w, b.r * 0.5);
-        if (r && (!best || r.t < best.t)) best = { t: r.t, nx: r.nx, ny: r.ny };
+        const h=heightInterval(z0,dz,-b.r,wallHeight(w)+b.r);
+        if(r&&h){const t=Math.max(r.t,h[0]);if(t<=Math.min(r.end,h[1])&&(!best||t<best.t))best={t,nx:r.nx,ny:r.ny,top:t>r.t+1e-6};}
       }
     }
     const wallT = best ? best.t : Infinity;
     const l2 = dx * dx + dy * dy || 1e-9;
     for (const p of this.players.values()) {
       if (!p.alive || p.id === b.owner || p.prot > 0 || b.hit.has(p.id)) continue;
-      const t = clamp(((p.x - x0) * dx + (p.y - y0) * dy) / l2, 0, 1);
-      if (Math.hypot(p.x - (x0 + dx * t), p.y - (y0 + dy * t)) > PR + b.r) continue;
+      const center=((p.x-x0)*dx+(p.y-y0)*dy)/l2, radius=PR+b.r;
+      const perpendicular=(p.x-x0-dx*center)**2+(p.y-y0-dy*center)**2;
+      if(perpendicular>radius*radius)continue;
+      const span=Math.sqrt(Math.max(0,radius*radius-perpendicular)/l2),height=heightInterval(z0,dz,-b.r,PLAYER_HEIGHT+b.r);
+      if(!height)continue;const t=Math.max(0,center-span,height[0]);if(t>Math.min(1,center+span,height[1]))continue;
       if (b.pierce) { if (t < wallT) { b.hit.add(p.id); this.hitPlayer(b, p, x0 + dx * t, y0 + dy * t); } continue; }
       if (!best || t < best.t) best = { t, player: p };
     }
     if (!best) {
-      b.x = x1; b.y = y1;
+      b.x = x1; b.y = y1; b.z=z1;
       return !(x1 < -60 || x1 > W + 60 || y1 < -60 || y1 > H + 60);
     }
-    const hx = x0 + dx * best.t, hy = y0 + dy * best.t;
+    const hx = x0 + dx * best.t, hy = y0 + dy * best.t; b.z=Math.max(0,z0+dz*best.t);
     if (best.player) {
       const p = best.player;
-      if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w); return false; }
+      if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w, b.z ?? EYE); return false; }
       this.hitPlayer(b, p, hx, hy);
-      if (b.kind === 'boomerang') { b.hit.add(p.id); b.x = x1; b.y = y1; return true; }
+      if (b.kind === 'boomerang') { b.hit.add(p.id); b.x = x1; b.y = y1; b.z=z1; return true; }
       return false;
     }
     this.ev.push({ k: 'wall', x: hx, y: hy });
-    if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w); return false; }
+    if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w, b.z ?? EYE); return false; }
     if (b.kind === 'ball') {
       if (++b.bounces > (b.bounceLimit || 2)) return false;
-      if (best.nx) b.vx = -b.vx; else if (best.ny) b.vy = -b.vy; else { b.vx = -b.vx; b.vy = -b.vy; }
+      if (best.ground || best.top) { b.vz=Math.abs(b.vz || 0)*0.7; b.z+=1; } else if (best.nx) b.vx = -b.vx; else if (best.ny) b.vy = -b.vy; else { b.vx = -b.vx; b.vy = -b.vy; }
       b.x = hx + best.nx; b.y = hy + best.ny;
       return true;
     }
@@ -680,14 +697,14 @@ class Game {
     const players = [];
     for (const p of this.players.values()) {
       players.push({
-        id: p.id, name: p.name, x: r1(p.x), y: r1(p.y), a: r2(p.a), hp: Math.max(0, Math.ceil(p.hp)), alive: p.alive, st: p.stun > 0 ? 1 : 0,
+        id: p.id, name: p.name, x: r1(p.x), y: r1(p.y), a: r2(p.a), pitch:r2(p.pitch || 0), hp: Math.max(0, Math.ceil(p.hp)), alive: p.alive, st: p.stun > 0 ? 1 : 0,
         rt: p.alive ? 0 : Math.max(0, r1(p.respawnAt - this.t)), score: p.score, deaths: p.deaths,
         h: p.alive ? this.heldKey(p) : '', bst: p.bst > 0 ? 1 : 0, u: p.use ? 1 : 0,
       });
     }
     const out = {
       players,
-      bullets: this.bullets.map((b) => [r1(b.x), r1(b.y), b.vis]),
+      bullets: this.bullets.map((b) => [r1(b.x), r1(b.y), b.vis, r1(b.z ?? EYE), r1(b.vx), r1(b.vy), r1(b.vz || 0)]),
       mines: this.mines.map((m) => [r1(m.x), r1(m.y), m.arm <= 0 ? 1 : 0]),
       gr: this.gren.map((g) => [r1(g.x), r1(g.y), g.kind]),
       sm: this.smokes.map((s) => [r1(s.x), r1(s.y), Math.round(140 * Math.min(1, s.t / 0.7)), r2(Math.min(1, (s.life - s.t) / 2.5))]),
