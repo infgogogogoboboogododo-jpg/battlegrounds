@@ -3,6 +3,8 @@
 
 const W = 1600, H = 900, PR = 16, TICK = 30, DT = 1 / TICK, SLOTS = 4;
 
+const LOOT_LIFETIME = 120, DROP_LIFETIME = 90;
+
 const WALLS = [
   // 네 모서리 L자 건물
   { x: 200, y: 150, w: 240, h: 20 }, { x: 200, y: 150, w: 20, h: 160 },
@@ -53,6 +55,23 @@ const WEAPONS = {
   katana:      { name: '카타나',       mag: 1, rate: 0.65, rl: 1, col: '#e6edf3', len: 52, wid: 4,  kind: 'melee', range: 84, arc: 1.5, mdmg: 55, kb: 200 },
   pan:         { name: '프라이팬',     mag: 1, rate: 0.7,  rl: 1, col: '#8b949e', len: 32, wid: 6,  kind: 'melee', range: 64, arc: 1.3, mdmg: 26, kb: 720, stun: 0.6 },
   chainsaw:    { name: '전기톱',       mag: 1, rate: 0.09, rl: 1, col: '#e3b341', len: 36, wid: 10, kind: 'melee', range: 60, arc: 1.0, mdmg: 7,  kb: 60, fast: true },
+  // --- 추가 무기 / 밈 무기 ---
+  plasma: { name: '플라즈마 캐논', mag: 8, rate: 0.48, rl: 2.1, dmg: 36, spd: 780, spread: 0.02, life: 1.2, col: '#c084fc', len: 42, wid: 10, rr: 8, pierce: true, glyph: '⚡', style: 'energy' },
+  burstlaser: { name: '프리즘 레이저', mag: 12, rate: 0.38, rl: 2.0, dmg: 17, spd: 1900, spread: 0, life: 0.75, col: '#67e8f9', len: 38, wid: 8, pel: 3, fan: 0.12, glyph: '💎', style: 'energy' },
+  frost: { name: '냉동 블래스터', mag: 10, rate: 0.5, rl: 2.2, dmg: 18, spd: 900, spread: 0.02, life: 0.85, col: '#93c5fd', len: 38, wid: 10, rr: 6, stun: 0.5, glyph: '❄', style: 'energy' },
+  hammer: { name: '중력 해머', mag: 1, rate: 1.0, rl: 1, col: '#a78bfa', len: 48, wid: 18, kind: 'melee', range: 95, arc: 1.5, mdmg: 48, kb: 900, glyph: '🔨', style: 'melee' },
+  scythe: { name: '사신의 낫', mag: 1, rate: 0.82, rl: 1, col: '#e879f9', len: 52, wid: 12, kind: 'melee', range: 106, arc: 1.8, mdmg: 58, kb: 280, glyph: '☠', style: 'melee' },
+  ricochet: { name: '리코셰 블래스터', mag: 10, rate: 0.35, rl: 1.8, dmg: 25, spd: 1050, spread: 0.03, life: 2.0, col: '#34d399', len: 36, wid: 8, kind: 'ball', rr: 5, bounceLimit: 4, glyph: '↗', style: 'energy' },
+  bonk: { name: 'BONK 망치', mag: 1, rate: 0.85, rl: 1, col: '#fbbf24', len: 42, wid: 16, kind: 'melee', range: 84, arc: 1.4, mdmg: 35, kb: 1100, stun: 0.45, glyph: '🔨', style: 'meme' },
+  slipper: { name: '엄마의 슬리퍼', mag: 6, rate: 0.55, rl: 1.6, dmg: 35, spd: 1050, spread: 0.02, life: 1, col: '#f472b6', len: 28, wid: 12, rr: 6, stun: 0.35, kb: 220, glyph: '🩴', style: 'meme' },
+  chicken: { name: '고무 닭', mag: 1, rate: 0.42, rl: 1, col: '#fde047', len: 36, wid: 12, kind: 'melee', range: 75, arc: 1.2, mdmg: 20, kb: 320, glyph: '🐔', style: 'meme' },
+  banana: { name: '바나나 캐논', mag: 8, rate: 0.36, rl: 1.6, dmg: 19, spd: 850, spread: 0.04, life: 1.7, col: '#facc15', len: 34, wid: 10, kind: 'ball', rr: 6, bounceLimit: 3, kb: 170, glyph: '🍌', style: 'meme' },
+  amongus: { name: 'SUS 발사기', mag: 2, rate: 1.1, rl: 2.5, dmg: 68, spd: 490, spread: 0, life: 1.6, col: '#f43f5e', len: 38, wid: 12, kind: 'rocket', radius: 110, glyph: 'ඞ', style: 'meme' },
+  ohio: { name: 'OHIO 블래스터', mag: 9, rate: 0.5, rl: 2.0, dmg: 15, spd: 750, spread: 0, life: 0.85, col: '#a3e635', len: 36, wid: 10, pel: 5, fan: 0.18, glyph: '👁', style: 'meme' },
+  rock: { name: '돌멩이 🗿', mag: 4, rate: 0.75, rl: 1.9, dmg: 46, spd: 680, spread: 0.02, life: 1.2, col: '#a8a29e', len: 26, wid: 14, rr: 9, kb: 480, glyph: '🗿', style: 'meme' },
+  cola: { name: '콜라 분사기', mag: 80, rate: 0.07, rl: 2.4, dmg: 5, spd: 560, spread: 0.15, life: 0.45, col: '#fb7185', len: 34, wid: 12, rr: 6, quiet: true, glyph: '🥤', style: 'meme' },
+  keyboard: { name: '분노의 키보드', mag: 1, rate: 0.55, rl: 1, col: '#60a5fa', len: 38, wid: 16, kind: 'melee', range: 78, arc: 1.3, mdmg: 32, kb: 540, glyph: '⌨', style: 'meme' },
+  fish: { name: '생선 싸대기', mag: 1, rate: 0.48, rl: 1, col: '#38bdf8', len: 38, wid: 13, kind: 'melee', range: 80, arc: 1.4, mdmg: 27, kb: 600, glyph: '🐟', style: 'meme' },
 };
 const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite'];
 const FUSE = { smoke: 1.0, grenade: 2.2, dynamite: 3.0, flash: 1.2, molotov: 1.3 };
@@ -61,10 +80,12 @@ for (const k in WEAPONS) WNAME[k] = WEAPONS[k].name;
 
 const LOOT = [
   ['pistol', 9], ['revolver', 6], ['smg', 8], ['rifle', 8], ['shotgun', 7], ['dmr', 4], ['sniper', 3], ['lmg', 3],
-  ['rocket', 2], ['bat', 6], ['crossbow', 5], ['boomerang', 4],
-  ['uzi', 6], ['ak47', 6], ['deagle', 4], ['sawedoff', 5], ['autoshotgun', 3], ['minigun', 1], ['antimat', 2], ['railgun', 1],
-  ['glauncher', 2], ['flame', 2], ['taser', 4], ['shuriken', 5], ['knives', 5],
-  ['knife', 6], ['katana', 3], ['pan', 5], ['chainsaw', 2],
+  ['rocket', 4], ['bat', 6], ['crossbow', 5], ['boomerang', 4],
+  ['uzi', 6], ['ak47', 6], ['deagle', 4], ['sawedoff', 5], ['autoshotgun', 3], ['minigun', 3], ['antimat', 4], ['railgun', 3],
+  ['glauncher', 4], ['flame', 4], ['taser', 4], ['shuriken', 5], ['knives', 5],
+  ['knife', 6], ['katana', 3], ['pan', 5], ['chainsaw', 4],
+  ['plasma', 4], ['burstlaser', 4], ['frost', 5], ['hammer', 4], ['scythe', 4], ['ricochet', 5],
+  ['bonk', 5], ['slipper', 6], ['chicken', 6], ['banana', 6], ['amongus', 4], ['ohio', 5], ['rock', 5], ['cola', 6], ['keyboard', 5], ['fish', 5],
   ['medkit', 9], ['drink', 7], ['mine', 6], ['grenade', 8], ['smoke', 4], ['molotov', 6], ['flash', 5], ['dynamite', 3],
 ];
 const LOOT_TOTAL = LOOT.reduce((s, e) => s + e[1], 0);
@@ -119,7 +140,7 @@ function pushOut(p) {
 
 function publicWeapons() {
   const o = {};
-  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, melee: w.kind === 'melee' }; }
+  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, melee: w.kind === 'melee', glyph: w.glyph, style: w.style }; }
   o.ball = { name: '야구공', mag: 0, col: '#f0f6fc', len: 0, wid: 0 };
   return o;
 }
@@ -130,7 +151,9 @@ class Game {
     this.players = new Map();
     this.bullets = []; this.items = []; this.mines = []; this.gren = []; this.smokes = []; this.fires = [];
     this.ev = []; this.feedQ = [];
-    for (let i = 0; i < 30; i++) this.spawnLoot();
+    for (let i = 0; i < 90; i++) this.spawnLoot();
+    // 최초 아이템 만료 시점을 분산해 맵이 동시에 비지 않게 한다.
+    for (const it of this.items) it.expiresAt = rnd(90, LOOT_LIFETIME);
   }
 
   worldInfo() {
@@ -170,6 +193,7 @@ class Game {
     }
     if (!best) best = [W / 2, 100];
     p.x = best[0]; p.y = best[1];
+    this.ensureNearbyWeapon(p);
   }
   isFree(x, y, m) {
     for (const w of WALLS) {
@@ -207,12 +231,12 @@ class Game {
   }
 
   /* ---------- 아이템 ---------- */
-  addItem(kind, x, y, w = '', ammo = 0, cd = 0) {
-    this.items.push({ id: this.nextItemId++, kind, x, y, w, ammo, cd: this.t + cd });
+  addItem(kind, x, y, w = '', ammo = 0, cd = 0, lifetime = LOOT_LIFETIME) {
+    this.items.push({ id: this.nextItemId++, kind, x, y, w, ammo, cd: this.t + cd, expiresAt: this.t + lifetime });
     this.itemsVer++;
   }
   dropEntry(e, x, y, cd = 1.2) {
-    if (Array.isArray(e)) this.addItem('gun', x, y, e[0], e[1], cd); else this.addItem(e, x, y, '', 0, cd);
+    if (Array.isArray(e)) this.addItem('gun', x, y, e[0], e[1], cd, DROP_LIFETIME); else this.addItem(e, x, y, '', 0, cd, DROP_LIFETIME);
   }
   spawnLoot() {
     let r = Math.random() * LOOT_TOTAL, key = LOOT[0][0];
@@ -221,6 +245,20 @@ class Game {
       const x = rnd(40, W - 40), y = rnd(40, H - 40);
       if (!this.isFree(x, y, 26)) continue;
       if (WEAPONS[key]) this.addItem('gun', x, y, key, WEAPONS[key].mag); else this.addItem(key, x, y);
+      return;
+    }
+  }
+  // Keep the unarmed start, but make a weapon accessible near each spawn.
+  ensureNearbyWeapon(p) {
+    if (this.items.some(it => it.kind === 'gun' && this.t >= it.cd && Math.hypot(it.x - p.x, it.y - p.y) < 140 && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, PR)))) return;
+    const starters = ['pistol', 'revolver', 'smg', 'rifle', 'shotgun', 'uzi', 'ak47', 'knife', 'bat', 'chicken', 'banana', 'slipper', 'fish', 'keyboard'];
+    const key = starters[Math.floor(Math.random() * starters.length)];
+    for (let n = 0; n < 32; n++) {
+      const a = rnd(0, Math.PI * 2), d = rnd(65, 120);
+      const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d;
+      if (x < 30 || x > W - 30 || y < 30 || y > H - 30 || !this.isFree(x, y, 26)) continue;
+      if (WALLS.some(w => segRect(p.x, p.y, x, y, w, PR))) continue;
+      this.addItem('gun', x, y, key, WEAPONS[key].mag);
       return;
     }
   }
@@ -237,11 +275,11 @@ class Game {
     this.ev.push({ k: 'pick', id: p.id, x: it.x, y: it.y, t: it.kind, w: it.w });
   }
   manualPick(p) {
-    let bi = -1, bd = 56;
+    let bi = -1, bd = 100;
     this.items.forEach((it, k) => {
       if (this.t < it.cd) return;
       const d = Math.hypot(it.x - p.x, it.y - p.y);
-      if (d < bd) { bd = d; bi = k; }
+      if (d < bd && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, 0))) { bd = d; bi = k; }
     });
     if (bi < 0) return;
     const slot = this.freeSlot(p);
@@ -305,7 +343,7 @@ class Game {
       const b = {
         x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8,
         vx: Math.cos(a) * wi.spd, vy: Math.sin(a) * wi.spd,
-        w: key, vis: key, owner: p.id, dmg: wi.dmg, life: wi.life, r: wi.rr || 3, kind: wi.kind || 'bullet', hit: new Set(), kb: 0,
+        w: key, vis: key, owner: p.id, dmg: wi.dmg, life: wi.life, r: wi.rr || 3, kind: wi.kind || 'bullet', hit: new Set(), kb: wi.kb || 0, bounces: 0, bounceLimit: wi.bounceLimit || 2,
         pierce: !!wi.pierce, thru: !!wi.thru, stun: wi.stun || 0, quiet: !!wi.quiet,
       };
       if (wi.fan) { // 부채꼴 발사 (표창)
@@ -320,7 +358,7 @@ class Game {
   }
   melee(p, wi, key) {
     const range = wi.range || 70, arc = wi.arc || 1.0, md = wi.mdmg || 22, kb = wi.kb || 460;
-    if (!wi.fast) this.ev.push({ k: 'swing', id: p.id, x: p.x, y: p.y, a: p.a, r: range, arc });
+    if (!wi.fast) this.ev.push({ k: 'swing', id: p.id, x: p.x, y: p.y, a: p.a, r: range, arc, w: key });
     const hit = new Set();
     for (const q of [...this.players.values()]) {
       if (q === p || !q.alive || q.prot > 0) continue;
@@ -371,7 +409,7 @@ class Game {
     else this.feed(`${t.name} 자폭 [${WNAME[w] || w}]`);
   }
   explode(x, y, r, dmg, by, w) {
-    this.ev.push({ k: 'boom', x, y, r });
+    this.ev.push({ k: 'boom', x, y, r, w });
     for (const p of [...this.players.values()]) {
       if (!p.alive || p.prot > 0) continue;
       const d = Math.hypot(p.x - x, p.y - y);
@@ -390,6 +428,9 @@ class Game {
   /* ---------- 틱 ---------- */
   step() {
     this.t += DT; this.tickN++;
+    const countBefore = this.items.length;
+    this.items = this.items.filter(it => this.t < it.expiresAt);
+    if (this.items.length !== countBefore) this.itemsVer++;
     for (const p of [...this.players.values()]) this.updatePlayer(p);
     this.updateBullets();
     this.updateGrenades();
@@ -403,9 +444,9 @@ class Game {
     this.fires = this.fires.filter((f) => f.t < f.life);
     for (const s of this.smokes) s.t += DT;
     this.smokes = this.smokes.filter((s) => s.t < s.life);
-    if (this.tickN % 60 === 0) {
-      const target = Math.min(70, 26 + this.players.size * 3);
-      for (let n = 0; n < 2 && this.items.length < target; n++) this.spawnLoot();
+    if (this.tickN % 30 === 0) {
+      const target = Math.min(180, 90 + this.players.size * 4);
+      for (let n = 0; n < 8 && this.items.length < target; n++) this.spawnLoot();
     }
   }
 
@@ -461,7 +502,7 @@ class Game {
       const it = this.items[k];
       if (this.t < it.cd) continue;
       const dx = it.x - p.x, dy = it.y - p.y;
-      if (dx * dx + dy * dy < 900) {
+      if (dx * dx + dy * dy < 48 * 48 && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, 0))) {
         const slot = this.freeSlot(p);
         if (slot < 0) break;
         this.takeItem(p, k, slot);
@@ -518,7 +559,7 @@ class Game {
     this.ev.push({ k: 'wall', x: hx, y: hy });
     if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w); return false; }
     if (b.kind === 'ball') {
-      if (++b.bounces > 2) return false;
+      if (++b.bounces > (b.bounceLimit || 2)) return false;
       if (best.nx) b.vx = -b.vx; else if (best.ny) b.vy = -b.vy; else { b.vx = -b.vx; b.vy = -b.vy; }
       b.x = hx + best.nx; b.y = hy + best.ny;
       return true;
@@ -612,7 +653,7 @@ class Game {
     this.ev = [];
     return out;
   }
-  itemsSnapshot() { return this.items.map((it) => [it.id, it.kind, r1(it.x), r1(it.y), it.w]); }
+  itemsSnapshot() { return this.items.map((it) => [it.id, it.kind, r1(it.x), r1(it.y), it.w, r2(Math.max(0, it.expiresAt - this.t))]); }
 }
 
 module.exports = { Game, TICK, WALLS, WEAPONS, ITEM_KINDS, segRect };
