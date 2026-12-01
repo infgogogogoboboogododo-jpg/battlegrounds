@@ -9,7 +9,7 @@ let players = [], bullets = [], items = [], mines = [], gren = [], smokes = [], 
 // 서버가 보내주는 내 인벤토리 정보: inv 항목 = 0(빈칸) | [무기, 탄약] | 'medkit' | 'drink' | 'mine' | 'grenade' | 'smoke'
 let me = { sel: 0, inv: [0, 0, 0, 0], rl: 0, rd: 0, use: null, bst: 0 };
 const prev = new Map(); // id -> {x,y}  (보간용)
-let lastStateAt = 0;
+let lastStateAt = 0, itemsReceivedAt = 0;
 
 const input = { mx: 0, my: 0, shoot: false, angle: 0, slot: 0, reload: false, use: false, pick: false, drop: false };
 const keyState = { up: false, down: false, left: false, right: false };
@@ -93,6 +93,11 @@ function volAt(x, y) {
 const SND = { uzi: 'smg', ak47: 'rifle', deagle: 'revolver', sawedoff: 'shotgun', autoshotgun: 'shotgun', minigun: 'lmg', antimat: 'sniper', glauncher: 'rocket', knives: 'boomerang', shuriken: 'boomerang' };
 const SFX = {
   shot(w, v) {
+    if (w === 'slipper' || w === 'rock' || w === 'banana') { tone(520, 0.14, 'triangle', 0.13 * v, 140); noise(0.035, 0.06 * v, 1400); return; }
+    if (w === 'amongus') { tone(320, 0.14, 'square', 0.07 * v, 500); tone(640, 0.22, 'triangle', 0.08 * v, 180); return; }
+    if (w === 'ohio') { tone(180, 0.2, 'sawtooth', 0.08 * v, 850); return; }
+    if (w === 'cola') { noise(0.065, 0.13 * v, 1800); return; }
+    if (['plasma', 'burstlaser', 'frost', 'ricochet'].includes(w)) { tone(1100, 0.17, 'triangle', 0.10 * v, 230); return; }
     w = SND[w] || w;
     switch (w) {
       case 'railgun': tone(1800, 0.25, 'sawtooth', 0.12 * v, 200); noise(0.1, 0.1 * v, 6000); break;
@@ -141,6 +146,8 @@ function handleEvents(evs) {
     const v = volAt(e.x != null ? e.x : 0, e.y != null ? e.y : 0);
     if (e.k === 'shot') {
       SFX.shot(e.w, v);
+      const wi = weapons[e.w];
+      if (wi && wi.style) burst(e.x + Math.cos(e.a) * 24, e.y + Math.sin(e.a) * 24, 4, wi.col, 90, 0.25);
       flashes.push({ x: e.x + Math.cos(e.a) * 24, y: e.y + Math.sin(e.a) * 24, life: 0.06 });
       if (e.id === myId) shake = Math.max(shake, KICK[e.w] || 3);
     } else if (e.k === 'hit') {
@@ -149,7 +156,8 @@ function handleEvents(evs) {
       if (e.by === myId && e.target !== myId) { hitMarker = 0.18; if (e.kill) killMarker = 0.5; SFX.dingMe(); }
       if (e.target === myId) { damageFlash = 0.45; shake = Math.max(shake, 6); SFX.hurt(); }
     } else if (e.k === 'boom') {
-      rings.push({ x: e.x, y: e.y, r: e.r, life: 0.45, max: 0.45 });
+      rings.push({ x: e.x, y: e.y, r: e.r, life: 0.45, max: 0.45, color: weapons[e.w]?.style ? weapons[e.w].col : null });
+      if (e.w === 'amongus') burst(e.x, e.y, 28, '#f43f5e', 280, 0.75);
       burst(e.x, e.y, 40, '#ff9f43', 340, 0.7);
       burst(e.x, e.y, 16, '#f85149', 200, 0.6);
       SFX.boom(v);
@@ -163,8 +171,13 @@ function handleEvents(evs) {
       burst(e.x, e.y, 12, itemColor(e.t, e.w), 140, 0.45);
       SFX.pick(e.id === myId ? 1 : v);
     } else if (e.k === 'swing') {
-      arcs.push({ x: e.x, y: e.y, a: e.a, r: e.r || 50, w: e.arc || 1, life: 0.16, max: 0.16 });
-      SFX.swing(e.id === myId ? 1 : v);
+      const wi = weapons[e.w];
+      arcs.push({ x: e.x, y: e.y, a: e.a, r: e.r || 50, w: e.arc || 1, life: 0.16, max: 0.16, color: wi && wi.style ? wi.col : null });
+      if (e.w === 'bonk' || e.w === 'hammer') { tone(260, 0.19, 'triangle', 0.16 * v, 65); }
+      else if (e.w === 'chicken') { tone(950, 0.12, 'sawtooth', 0.075 * v, 350); }
+      else if (e.w === 'keyboard') { noise(0.09, 0.14 * v, 3700); }
+      else if (e.w === 'fish') { noise(0.13, 0.15 * v, 900); }
+      else SFX.swing(e.id === myId ? 1 : v);
       if (e.id === myId) shake = Math.max(shake, 3);
     } else if (e.k === 'flash') {
       SFX.flash(v);
@@ -249,7 +262,7 @@ function connect(name) {
     } else if (m.t === 'state') {
       for (const p of players) prev.set(p.id, { x: p.x, y: p.y });
       players = m.players; bullets = m.bullets;
-      if (m.items) items = m.items; // 아이템 목록은 바뀔 때만 전송됨
+      if (m.items) { items = m.items; itemsReceivedAt = performance.now(); } // 만료 시간은 서버 기준
       mines = m.mines || []; gren = m.gr || []; smokes = m.sm || []; fires = m.fr || [];
       lastStateAt = performance.now();
       if (m.ev) handleEvents(m.ev);
@@ -290,13 +303,27 @@ function heldEntry() { return me.inv[input.slot] || null; }
 function heldIsGun() { return Array.isArray(heldEntry()); }
 function heldIsConsumable() { return typeof heldEntry() === 'string'; }
 function invFull() { return me.inv.every((e) => !!e); }
+function lootRemaining(it, now = performance.now()) {
+  return Number.isFinite(it[5]) ? Math.max(0, it[5] - (now - itemsReceivedAt) / 1000) : Infinity;
+}
 function nearestGround() {
   const p = players.find((q) => q.id === myId);
   if (!p || !p.alive) return null;
-  let best = null, bd = 56;
+  let best = null, bd = 100;
   for (const it of items) {
+    if (lootRemaining(it) <= 0) continue;
     const d = Math.hypot(it[2] - p.x, it[3] - p.y);
-    if (d < bd) { bd = d; best = it; }
+    if (d < bd && !world.walls.some(w => {
+      const dx = it[2] - p.x, dy = it[3] - p.y;
+      let lo = 0, hi = 1;
+      for (const [origin, delta, min, max] of [[p.x, dx, w.x, w.x + w.w], [p.y, dy, w.y, w.y + w.h]]) {
+        if (Math.abs(delta) < 1e-9) { if (origin < min || origin > max) return false; continue; }
+        const a = (min - origin) / delta, b = (max - origin) / delta;
+        lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
+        if (lo > hi) return false;
+      }
+      return true;
+    })) { bd = d; best = it; }
   }
   return best;
 }
@@ -493,9 +520,33 @@ setInterval(() => {
 
 /* ---------------- 그리기 도우미 ---------------- */
 // 무기 본체를 (0,0) 중심, +x 방향으로 그림 (아이콘과 손에 든 모습이 공유)
+function drawGlyph(glyph, size, color) {
+  ctx.save();
+  ctx.font = `${size}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = color; ctx.fillText(glyph, 0, 0);
+  ctx.restore();
+}
 function drawGunBody(w, wi) {
   const L = wi.len, Wd = wi.wid, h = L / 2;
   ctx.lineCap = 'round';
+  if (wi.style === 'meme') {
+    drawGlyph(wi.glyph, Math.min(36, wi.len), wi.col);
+    return;
+  }
+  if (wi.style === 'energy') {
+    ctx.fillStyle = '#303647'; ctx.fillRect(-h, -Wd / 2 - 1, L, Wd + 2);
+    ctx.fillStyle = wi.col; ctx.fillRect(-h + 5, -2, L - 7, 4);
+    ctx.fillRect(h - 5, -Wd / 2 - 2, 5, Wd + 4);
+    return;
+  }
+  if (w === 'scythe' || w === 'hammer') {
+    ctx.fillStyle = '#545a70'; ctx.fillRect(-h, -2.5, L, 5);
+    ctx.fillStyle = wi.col;
+    if (w === 'hammer') ctx.fillRect(h - 15, -11, 16, 22);
+    else { ctx.beginPath(); ctx.moveTo(h - 3, -2); ctx.quadraticCurveTo(h + 9, -18, h - 15, -22); ctx.quadraticCurveTo(h - 1, -13, h - 5, 1); ctx.fill(); }
+    return;
+  }
   switch (w) {
     case 'bat':
       ctx.fillStyle = wi.col;
@@ -662,7 +713,12 @@ function draw() {
   ctx.textAlign = 'center'; ctx.font = `${fs}px system-ui`;
   for (const it of items) {
     const [id, kind, x, y, w] = it;
+    const remaining = lootRemaining(it, nowT);
+    if (remaining <= 0) continue;
+    const fading = remaining <= 8;
     const col = itemColor(kind, w);
+    ctx.save();
+    if (fading) ctx.globalAlpha = 0.40 + 0.60 * (0.5 + 0.5 * Math.sin(nowT / 100));
     ctx.save(); ctx.translate(x, y + bob);
     ctx.fillStyle = 'rgba(13,17,23,.85)';
     ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.fill();
@@ -671,6 +727,8 @@ function draw() {
     drawIcon(kind === 'gun' ? 'gun' : kind, w, kind === 'gun' ? 0.78 : 1);
     ctx.restore();
     outlinedText(kind === 'gun' ? ((weapons[w] && weapons[w].name) || w) : ITEM_NAME[kind], x, y + 36 + fs * 0.2);
+    if (fading) outlinedText(`${Math.ceil(remaining)}s`, x, y - 25);
+    ctx.restore();
   }
 
   // 설치된 지뢰 (무장되면 빨간 불이 깜빡임)
@@ -702,6 +760,19 @@ function draw() {
   const BR = { rocket: 6, glauncher: 6, sniper: 4.5, antimat: 6, railgun: 4.5, shotgun: 2.5, sawedoff: 2.5, autoshotgun: 2.5, ball: 5.5 };
   for (const b of bullets) {
     const key = b[2];
+    const visual = weapons[key];
+    if (visual && visual.style === 'meme') {
+      ctx.save(); ctx.translate(b[0], b[1]); ctx.rotate(nowT / 160);
+      drawGlyph(visual.glyph, key === 'amongus' ? 24 : 19, visual.col);
+      ctx.restore(); continue;
+    }
+    if (visual && visual.style === 'energy') {
+      ctx.save(); ctx.translate(b[0], b[1]);
+      ctx.fillStyle = visual.col; ctx.globalAlpha = 0.25;
+      ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(0, 0, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore(); continue;
+    }
     if (key === 'boomerang') { // 회전하는 부메랑
       ctx.save(); ctx.translate(b[0], b[1]); ctx.rotate(nowT / 60);
       ctx.strokeStyle = '#3fb950'; ctx.lineWidth = 5; ctx.lineCap = 'round';
@@ -806,16 +877,16 @@ function draw() {
   // 방망이 스윙 궤적
   for (const s of arcs) {
     const prog = 1 - s.life / s.max;
-    ctx.strokeStyle = `rgba(240,246,252,${0.85 * (1 - prog)})`; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, s.a - s.w, s.a - s.w + 2 * s.w * Math.min(1, prog * 1.6)); ctx.stroke();
+    ctx.save(); ctx.globalAlpha = 0.85 * (1 - prog); ctx.strokeStyle = s.color || '#f0f6fc'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, s.a - s.w, s.a - s.w + 2 * s.w * Math.min(1, prog * 1.6)); ctx.stroke(); ctx.restore();
   }
   // 폭발 링
   for (const r of rings) {
     const prog = 1 - r.life / r.max, a = 1 - prog;
     ctx.fillStyle = `rgba(255,150,50,${a * 0.35})`;
     ctx.beginPath(); ctx.arc(r.x, r.y, r.r * prog, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = `rgba(255,210,120,${a})`; ctx.lineWidth = 6 * a + 1;
-    ctx.beginPath(); ctx.arc(r.x, r.y, r.r * prog, 0, Math.PI * 2); ctx.stroke();
+    ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = r.color || '#ffd278'; ctx.lineWidth = 6 * a + 1;
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r * prog, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   }
   // 파티클
   for (const q of particles) {
