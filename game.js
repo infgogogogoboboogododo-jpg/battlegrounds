@@ -5,8 +5,8 @@ const W = 3200, H = 1800, PR = 16, TICK = 30, DT = 1 / TICK, SLOTS = 4;
 
 const EYE = 37, PLAYER_HEIGHT = 48;
 const wallHeight = w => w.height ?? (w.outer ? 160 : (w.w >= 40 && w.h >= 40 ? 52 : 105));
-const STANCES = { stand:{eye:37,height:48,speed:1}, crouch:{eye:23,height:30,speed:.60}, prone:{eye:10,height:15,speed:.30} };
-const COVER = { sandbag:{name:'모래주머니',length:76,depth:24,height:28,hp:210}, woodwall:{name:'나무벽',length:88,depth:14,height:82,hp:145} };
+const STANCES = { stand:{eye:37,height:48,speed:1}, crouch:{eye:23,height:30,speed:.60}, prone:{eye:17,height:25,speed:.21} };
+const COVER = { sandbag:{name:'모래주머니',length:76,depth:24,height:28,hp:210}, woodwall:{name:'나무벽',length:88,depth:14,height:82,hp:145}, steelwall:{name:'철제 방벽',length:82,depth:18,height:66,hp:290}, roadblock:{name:'콘크리트 방호벽',length:96,depth:30,height:36,hp:340} };
 const stanceOf=p=>STANCES[p.stance]||STANCES.stand;
 const feet=p=>p.z||0, eyeOf=p=>feet(p)+stanceOf(p).eye, topOf=p=>feet(p)+stanceOf(p).height;
 const circleRect=(x,y,w,r)=>Math.hypot(x-clamp(x,w.x,w.x+w.w),y-clamp(y,w.y,w.y+w.h))<r;
@@ -14,7 +14,7 @@ const overlap=(a,b,pad=0)=>a.x-pad<b.x+b.w&&a.x+a.w+pad>b.x&&a.y-pad<b.y+b.h&&a.
 const MAX_COVER=80, COVER_LIFE=180, JUMP_SPEED=225, GRAVITY=470;
 
 const LOOT_LIFETIME = 120, DROP_LIFETIME = 90;
-const BORDER = 36, PICK_RANGE = 100, INITIAL_LOOT = 360, MAX_LOOT = 480;
+const BORDER = 36, PICK_RANGE = 100, INITIAL_LOOT = 420, MAX_LOOT = 540;
 
 const DISTRICT = [
   // 네 모서리 L자 건물
@@ -140,7 +140,35 @@ const SHORT_GUNS = new Set(['pistol','revolver','deagle','crossbow']);
 function compatible(k,a){const d=ATTACHMENTS[a];return !!d&&RAIL_GUNS.has(k)&&(d.slot==='optic'||(!SHORT_GUNS.has(k)&&(!WEAPONS[k].style||WEAPONS[k].style==='energy'||WEAPONS[k].style==='gun')));}
 function cleanAttachments(k,at){const out={};for(const slot of ['optic','grip','muzzle']){const a=at?.[slot];if(compatible(k,a)&&ATTACHMENTS[a].slot===slot)out[slot]=a;}return out;}
 function attachmentStats(e){const at=cleanAttachments(e?.[0],e?.[2]);let spread=1,recoil=1,quiet=false;for(const a of Object.values(at)){const d=ATTACHMENTS[a];spread*=d.spread||1;recoil*=d.recoil||1;quiet ||= !!d.quiet;}return {spread,recoil,quiet};}
-const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite', 'sandbag', 'woodwall'];
+const TACTICAL = {
+ bandage:{name:'붕대',hint:'HP 25 회복',time:1.1,shape:'roll',color:'#ddd6c7',weight:8},
+ trauma:{name:'응급 치료팩',hint:'HP 40 회복 및 상태이상 해제',time:2,shape:'case',color:'#c55757',weight:4},
+ armorplate:{name:'방탄판',hint:'방어력 25 충전',time:1.3,shape:'plate',color:'#727e8b',weight:6},
+ heavyarmor:{name:'방탄 조끼',hint:'방어력 45까지 충전',time:2.4,shape:'vest',color:'#6b7762',weight:3},
+ sprintstim:{name:'가속 주사기',hint:'8초 동안 이동속도 25% 증가',time:.7,shape:'injector',color:'#49a8a2',weight:5},
+ focus:{name:'집중 주사기',hint:'12초 동안 탄퍼짐 20% 감소',time:1,shape:'injector',color:'#74a6d7',weight:5},
+ blastvest:{name:'폭발 방호복',hint:'18초 동안 폭발 피해 30% 감소',time:1.8,shape:'vest',color:'#b68b55',weight:4},
+ painkiller:{name:'진통제',hint:'12초 동안 기절 및 섬광 시간 절반',time:.8,shape:'bottle',color:'#b58bbf',weight:5},
+ jumpstim:{name:'도약 주사기',hint:'12초 동안 점프력 25% 증가',time:.8,shape:'injector',color:'#a5bf6e',weight:4},
+ quickloader:{name:'장전 보조팩',hint:'15초 동안 재장전 시간 35% 감소',time:1,shape:'case',color:'#698c9c',weight:5},
+ repairkit:{name:'수리 공구',hint:'정면의 가까운 엄폐물 내구도 120 회복',time:1.2,shape:'tool',color:'#c28e54',weight:4},
+ scanner:{name:'휴대용 탐지기',hint:'8초 동안 주변 260 범위 적 탐지',time:.9,shape:'sensor',color:'#568eab',weight:3},
+ regen:{name:'재생 팩',hint:'10초 동안 초당 HP 3 회복',time:1.1,shape:'bottle',color:'#6ba77f',weight:5},
+ medstation:{name:'치료 장치',hint:'설치 후 25초 동안 주변 플레이어 치료',shape:'station',color:'#68a982',weight:4},
+ supplystation:{name:'보급 장치',hint:'설치 후 25초 동안 주변 총기 탄창 보충',shape:'station',color:'#77899c',weight:3},
+ jumppad:{name:'도약 발판',hint:'설치 후 35초 동안 밟으면 높이 점프',shape:'pad',color:'#5c9cb6',weight:4},
+ slowtrap:{name:'감속 매트',hint:'밟은 적을 4초간 감속',shape:'pad',color:'#9b79b2',weight:4},
+ shocktrap:{name:'충격 트랩',hint:'밟은 적에게 12 피해 및 짧은 기절',shape:'trap',color:'#c0a05b',weight:3},
+ smokeemitter:{name:'연막 발생기',hint:'설치 후 14초간 연막 생성',shape:'sensor',color:'#86959b',weight:4},
+ beacon:{name:'감지 비콘',hint:'20초 동안 주변 적 위치를 설치자에게 표시',shape:'sensor',color:'#72b7c0',weight:3},
+ steelwall:{name:'철제 방벽',hint:'내구도 290의 높은 방벽 설치',shape:'plate',color:'#80919e',weight:5},
+ roadblock:{name:'콘크리트 방호벽',hint:'내구도 340의 낮은 방벽 설치',shape:'block',color:'#9a9a8c',weight:5},
+};
+Object.assign(TACTICAL,{"dashpack":{"name":"대시 팩","hint":"정면 최대 100 거리 돌진 및 1.5초 가속, 벽에서 정지","shape":"thruster","color":"#639fbd","time":0.35,"weight":3},"blink":{"name":"위상 이동기","hint":"정면 최대 200 거리 이동, 벽 통과 불가","shape":"sensor","color":"#aa86c7","time":0.8,"weight":2},"emergency":{"name":"응급 주사기","hint":"HP 18 즉시 회복 (0.4초 사용)","shape":"injector","color":"#e19383","time":0.4,"weight":4},"armorcell":{"name":"방어막 배터리","hint":"방어력 15 충전","shape":"battery","color":"#62b9d0","time":0.65,"weight":4},"cleanser":{"name":"정화 캡슐","hint":"기절, 섬광, 감속, 방해 효과 해제","shape":"bottle","color":"#d0e6e2","time":0.45,"weight":4},"fireproof":{"name":"내열 코팅","hint":"15초간 화염 피해 65% 감소","shape":"case","color":"#bb7654","time":0.9,"weight":3},"insulator":{"name":"절연 장갑","hint":"15초간 기절 시간 65% 감소","shape":"glove","color":"#c6a35a","time":0.8,"weight":3},"goggles":{"name":"차광 고글","hint":"15초간 섬광 지속시간 70% 감소","shape":"goggles","color":"#789da9","time":0.8,"weight":3},"stabilizer":{"name":"안정화 팩","hint":"10초간 공중 탄퍼짐 감소","shape":"case","color":"#8c9cbf","time":0.8,"weight":3},"adrenaline":{"name":"아드레날린","hint":"6초간 이동속도 18% 증가, 감속 완화","shape":"injector","color":"#dc8d4c","time":0.6,"weight":3},"powerglove":{"name":"강화 장갑","hint":"10초간 근접 피해 20% 증가","shape":"glove","color":"#a98064","time":0.8,"weight":3},"guardcell":{"name":"충격 흡수기","hint":"8초 내 다음 공격 1회 피해 35% 감소 (최대 20)","shape":"battery","color":"#6d9bd1","time":0.8,"weight":2},"magbox":{"name":"탄창 상자","hint":"소지한 모든 총기의 탄창 보충","shape":"case","color":"#878e65","time":1.4,"weight":4},"lootcrate":{"name":"보급 상자","hint":"주변에 무기 1개와 아이템 2개 생성","shape":"crate","color":"#ba9a68","time":1.5,"weight":2},"minesweeper":{"name":"지뢰 제거기","hint":"시야 내 150 거리의 지뢰 제거","shape":"tool","color":"#8dba8b","time":0.9,"weight":3},"extinguisher":{"name":"소화기","hint":"시야 내 160 거리의 화염과 연막 제거","shape":"extinguisher","color":"#bf5954","time":0.8,"weight":3},"armorstation":{"name":"방어력 충전기","hint":"20초간 근처 플레이어 방어력 5씩 충전","shape":"station","color":"#689abc","weight":3},"cleanstation":{"name":"정화 장치","hint":"22초간 근처 플레이어 상태이상 해제","shape":"station","color":"#b1c4bb","weight":3},"focusstation":{"name":"정밀 사격 장치","hint":"20초간 근처 플레이어 집중 효과 부여","shape":"sensor","color":"#789fc5","weight":3},"speedpad":{"name":"가속 발판","hint":"밟으면 전방으로 밀어내고 2초간 가속","shape":"pad","color":"#8bbd6c","weight":4},"repulsor":{"name":"반발 장치","hint":"근처 적을 밀어냄 (대상별 3초 간격)","shape":"coil","color":"#88a6cf","weight":3},"gravitywell":{"name":"중력 장치","hint":"근처 적을 끌어당김 (대상별 2초 간격)","shape":"coil","color":"#a48ac9","weight":2},"snare":{"name":"접착 트랩","hint":"밟은 적을 1.2초간 크게 감속","shape":"trap","color":"#a1a76d","weight":4},"alarm":{"name":"경보 센서","hint":"적 접근 시 설치자의 레이더에 4초간 표시","shape":"sensor","color":"#ce9160","weight":4},"jammer":{"name":"전파 방해기","hint":"근처 적의 탐지 효과를 일시 차단","shape":"antenna","color":"#8e87b1","weight":3},"firestation":{"name":"소화 장치","hint":"20초간 주변 화염 제거","shape":"extinguisher","color":"#d18169","weight":3},"mineclear":{"name":"지뢰 차단기","hint":"20초간 주변 적 지뢰 제거","shape":"antenna","color":"#98b597","weight":3},"repairdrone":{"name":"자동 수리 장치","hint":"20초간 주변 자기 엄폐물 수리","shape":"robot","color":"#a1a4a0","weight":3},"decoy":{"name":"가짜 병사","hint":"25초간 가짜 병사 설치, 적의 사격 유도","shape":"dummy","color":"#788673","weight":4},"portal":{"name":"쌍방향 이동기","hint":"두 개 설치 시 밟아서 이동 (4초 간격)","shape":"portal","color":"#67a9bb","weight":2},"interceptor":{"name":"투사체 차단기","hint":"근처 적 폭발탄 2회 차단 후 소멸","shape":"antenna","color":"#a6b3cc","weight":2},"turret":{"name":"경량 자동 포탑","hint":"근처 시야 내 적을 1초마다 6 피해 공격","shape":"turret","color":"#8c9c84","weight":2},"cratewall":{"name":"보급 상자 방벽","hint":"낮은 상자 엄폐물 (내구도 180)","shape":"crate","color":"#9f885d","weight":4},"riotwall":{"name":"이동식 방패벽","hint":"좁은 금속 엄폐물 (내구도 160)","shape":"plate","color":"#758c99","weight":4},"hesco":{"name":"토사 방벽","hint":"두꺼운 낮은 엄폐물 (내구도 260)","shape":"block","color":"#b09c75","weight":3},"tallbarrier":{"name":"강화 패널","hint":"높은 엄폐물 (내구도 220)","shape":"plate","color":"#929da0","weight":3}});
+Object.assign(COVER,{"cratewall":{"name":"보급 상자 방벽","length":66,"depth":34,"height":32,"hp":180},"riotwall":{"name":"이동식 방패벽","length":48,"depth":14,"height":65,"hp":160},"hesco":{"name":"토사 방벽","length":74,"depth":38,"height":30,"hp":260},"tallbarrier":{"name":"강화 패널","length":72,"depth":16,"height":92,"hp":220}});
+const DEVICES={medstation:{life:25,r:75},supplystation:{life:25,r:65},jumppad:{life:35,r:23},slowtrap:{life:40,r:23},shocktrap:{life:40,r:23},smokeemitter:{life:14,r:90},beacon:{life:20,r:240}};
+Object.assign(DEVICES,{"armorstation":{"life":20,"r":65},"cleanstation":{"life":22,"r":60},"focusstation":{"life":20,"r":70},"speedpad":{"life":30,"r":25},"repulsor":{"life":20,"r":95},"gravitywell":{"life":18,"r":110},"snare":{"life":35,"r":23},"alarm":{"life":35,"r":150},"jammer":{"life":22,"r":115},"firestation":{"life":20,"r":105},"mineclear":{"life":20,"r":95},"repairdrone":{"life":20,"r":120},"decoy":{"life":25,"r":0},"portal":{"life":40,"r":23},"interceptor":{"life":25,"r":85},"turret":{"life":18,"r":145}});
+const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite', 'sandbag', 'woodwall', ...Object.keys(TACTICAL)];
 const FUSE = { smoke: 1.0, grenade: 2.2, dynamite: 3.0, flash: 1.2, molotov: 1.3 };
 const WNAME = { grenade: '수류탄', mine: '지뢰', ball: '야구공', molotov: '화염병', dynamite: '다이너마이트' };
 for (const k in WEAPONS) WNAME[k] = WEAPONS[k].name;
@@ -157,8 +185,10 @@ const LOOT = [
   ['medkit', 9], ['drink', 7], ['mine', 6], ['grenade', 8], ['smoke', 4], ['molotov', 6], ['flash', 5], ['dynamite', 3], ['sandbag', 13], ['woodwall', 11],
 ];
 for(const [k,a] of Object.entries(ATTACHMENTS))LOOT.push([k,a.weight]);
+for(const [k,a] of Object.entries(TACTICAL)){LOOT.push([k,a.weight]);WNAME[k]=a.name;}
+const LOOT_POOLS=[LOOT.filter(([k])=>WEAPONS[k]),LOOT.filter(([k])=>ATTACHMENTS[k]),LOOT.filter(([k])=>!WEAPONS[k]&&!ATTACHMENTS[k])];
 const LOOT_TOTAL = LOOT.reduce((s, e) => s + e[1], 0);
-const USE_TIME = { medkit: 2.5, drink: 1.5 };
+const USE_TIME = { medkit: 2.5, drink: 1.5, ...Object.fromEntries(Object.entries(TACTICAL).filter(([,d])=>d.time).map(([k,d])=>[k,d.time])) };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -227,7 +257,7 @@ class Game {
     this.t = 0; this.tickN = 0; this.nextId = 1; this.nextItemId = 1; this.itemsVer = 1;
     this.players = new Map();
     this.bullets = []; this.items = []; this.mines = []; this.gren = []; this.smokes = []; this.fires = [];
-    this.ev = []; this.feedQ = []; this.covers=[]; this.nextCoverId=1;
+    this.ev = []; this.feedQ = []; this.covers=[]; this.nextCoverId=1; this.devices=[];this.nextDeviceId=1;
     for (let i = 0; i < INITIAL_LOOT; i++) this.spawnLoot();
     // 최초 아이템 만료 시점을 분산해 맵이 동시에 비지 않게 한다.
     for (const it of this.items) it.expiresAt = rnd(90, LOOT_LIFETIME);
@@ -235,7 +265,7 @@ class Game {
 
   get walls(){return [...WALLS,...this.covers];}
   worldInfo() {
-    return { W, H, walls: WALLS.map(w=>({...w,height:wallHeight(w)})), playerR: PR, eye: EYE, playerHeight: PLAYER_HEIGHT, coverTypes:COVER, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS, attachments: ATTACHMENTS, compatible: Object.fromEntries(Object.keys(WEAPONS).map(k=>[k,Object.keys(ATTACHMENTS).filter(a=>compatible(k,a))])) };
+    return { W, H, walls: WALLS.map(w=>({...w,height:wallHeight(w)})), playerR: PR, eye: EYE, playerHeight: PLAYER_HEIGHT, coverTypes:COVER, tactical:TACTICAL, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS, attachments: ATTACHMENTS, compatible: Object.fromEntries(Object.keys(WEAPONS).map(k=>[k,Object.keys(ATTACHMENTS).filter(a=>compatible(k,a))])) };
   }
   feed(msg) { this.feedQ.push(msg); }
   takeFeed() { const f = this.feedQ; this.feedQ = []; return f; }
@@ -245,7 +275,7 @@ class Game {
     const p = {
       id: this.nextId++, name, x: 0, y: 0, a: 0, hp: 100, alive: true, score: 0, deaths: 0,
       inv: [0, 0, 0, 0], sel: 0, rl: 0, rd: 0, use: null, bst: 0, cd: 0, kvx: 0, kvy: 0,
-      respawnAt: 0, prot: 2, dirty: true, stun: 0, blind: 0, z:0, vz:0, stance:"stand", grounded:true,
+      respawnAt: 0, prot: 2, dirty: true, stun: 0, blind: 0, z:0, vz:0, stance:"stand", grounded:true, armor:0, fx:{}, stanceLock:0,
       in: { mx: 0, my: 0, shoot: false, angle: 0, slot: 0, reload: false, use: false, pick: false, drop: false },
     };
     this.place(p);
@@ -256,7 +286,7 @@ class Game {
   removePlayer(p) {
     if (!this.players.has(p.id)) return;
     if (p.alive) for (const e of p.inv) if (e) this.dropEntry(e, p.x + rnd(-24, 24), p.y + rnd(-24, 24), 0.5);
-    this.players.delete(p.id);
+    this.players.delete(p.id);this.devices=this.devices.filter(d=>d.owner!==p.id);
     this.mines = this.mines.filter((m) => m.owner !== p.id);
     this.feed(`${p.name} 퇴장`);
   }
@@ -283,7 +313,7 @@ class Game {
   }
   respawn(p) {
     p.hp = 100; p.alive = true; p.inv = [0, 0, 0, 0]; p.rl = 0; p.use = null; p.bst = 0;
-    p.kvx = p.kvy = 0; p.prot = 2; p.cd = 0.3; p.dirty = true; p.stun = 0; p.blind = 0; p.swing=null;
+    p.kvx = p.kvy = 0; p.prot = 2; p.cd = 0.3; p.dirty = true; p.stun = 0; p.blind = 0; p.swing=null;p.armor=0;p.fx={};p.stanceLock=0;p.in.stance="stand";
     this.place(p);
   }
   setInput(p, m) {
@@ -308,7 +338,7 @@ class Game {
     p.dirty = false;
     return {
       t: 'me', inv: p.inv.map((e) => (Array.isArray(e) ? [e[0], e[1], cleanAttachments(e[0],e[2])] : e)),
-      rl: r2(p.rl), rd: r2(p.rd), use: p.use ? { l: r2(p.use.l), d: p.use.d } : null, bst: r1(p.bst), bl: r1(Math.max(0, p.blind)),
+      rl: r2(p.rl), rd: r2(p.rd), use: p.use ? { l: r2(p.use.l), d: p.use.d } : null, bst: r1(p.bst), bl: r1(Math.max(0, p.blind)), armor:Math.ceil(p.armor||0), fx:Object.fromEntries(Object.entries(p.fx||{}).filter(([,end])=>end>this.t).map(([k,end])=>[k,r1(end-this.t)])), scan:this.scanTargets(p),
     };
   }
 
@@ -330,8 +360,8 @@ class Game {
     if (Array.isArray(e)) this.addItem('gun', x, y, e[0], e[1], cd, DROP_LIFETIME,e[2]); else this.addItem(e, x, y, '', 0, cd, DROP_LIFETIME);
   }
   spawnLoot() {
-    let r = Math.random() * LOOT_TOTAL, key = LOOT[0][0];
-    for (const [k, wgt] of LOOT) { if ((r -= wgt) <= 0) { key = k; break; } }
+    const roll=Math.random(), pool=LOOT_POOLS[roll<.58?0:roll<.70?1:2];
+    let r=Math.random()*pool.reduce((sum,e)=>sum+e[1],0),key=pool[0][0];for(const [k,wgt] of pool){if((r-=wgt)<=0){key=k;break;}}
     for (let n = 0; n < 20; n++) {
       const x = rnd(40, W - 40), y = rnd(40, H - 40);
       if (!this.isFree(x, y, 26)) continue;
@@ -405,18 +435,22 @@ class Game {
     if (!Array.isArray(e) || p.rl > 0 || p.use) return;
     const wi = WEAPONS[e[0]];
     if (e[1] >= wi.mag) return;
-    p.rl = p.rd = wi.rl; p.dirty = true;
+    p.rl = p.rd = wi.rl * (this.active(p,"quickloader")?.65:1); p.dirty = true;
     this.ev.push({ k: 'reload', x: p.x, y: p.y });
   }
   startUse(p) {
     const e = p.inv[p.sel];
-    if (typeof e !== 'string' || p.use) return;
+    if (typeof e !== 'string' || p.use || (p.stun>0&&e!=='cleanser')) return;
     if (USE_TIME[e]) {
-      if (e === 'medkit' && p.hp >= 100) return;
+      if (['medkit','bandage'].includes(e) && p.hp >= 100) return;
+      if(['armorplate','heavyarmor'].includes(e)&&p.armor>=45)return;
+      if(e==='repairkit'&&!this.repairTarget(p))return;
       p.use = { l: USE_TIME[e], d: USE_TIME[e], k: e, slot: p.sel }; p.dirty = true;
       return;
     }
     if(COVER[e]){if(this.placeCover(p,e)){p.inv[p.sel]=0;p.dirty=true;}return;}
+    if(DEVICES[e]){if(this.placeDevice(p,e)){p.inv[p.sel]=0;p.dirty=true;}return;}
+    if(e!=='mine'&&!Object.hasOwn(FUSE,e))return;
     p.inv[p.sel] = 0; p.dirty = true;
     if (e === 'mine') this.plantMine(p);
     else this.throwGren(p, e);
@@ -432,12 +466,68 @@ class Game {
     this.nextCoverId++;this.covers.push(c);this.ev.push({k:'build',x,y,kind,id:p.id});return true;
   }
   damageCover(c,amt){if(!c||!c.kind||!this.covers.includes(c))return;c.hp-=Math.max(0,amt);if(c.hp<=0){this.covers=this.covers.filter(w=>w!==c);this.ev.push({k:'breakcover',x:c.x+c.w/2,y:c.y+c.h/2,z:c.height/2,kind:c.kind});}}
+  active(p,k){return (p.fx?.[k]||0)>this.t;}
+  buff(p,k,d){p.fx[k]=Math.max(p.fx[k]||0,this.t+d);p.dirty=true;}
+  repairTarget(p){let best=null,bd=115;for(const c of this.covers){const x=c.x+c.w/2,y=c.y+c.h/2,dist=Math.hypot(x-p.x,y-p.y);if(c.hp>=c.maxHp||dist>=bd||Math.abs(wrapAng(Math.atan2(y-p.y,x-p.x)-p.a))>1)continue;const target=segRect(p.x,p.y,x,y,c);if(!target||this.walls.some(w=>w!==c&&((segRect(p.x,p.y,x,y,w)?.t??Infinity)<target.t)))continue;best=c;bd=dist;}return best;}
+  scanTargets(p){if(!p.alive||this.active(p,'jammed'))return [];const sources=[];if(this.active(p,'scanner'))sources.push([p.x,p.y,260]);for(const d of this.devices)if(d.owner===p.id&&(d.kind==='beacon'||(d.kind==='alarm'&&d.alert>this.t)))sources.push([d.x,d.y,d.r]);return [...this.players.values()].filter(q=>q.alive&&q!==p&&sources.some(([x,y,r])=>Math.hypot(q.x-x,q.y-y)<r)).map(q=>[r1(q.x),r1(q.y)]);}
+  placeDevice(p,kind){const def=DEVICES[kind];if(!def||!p.grounded||feet(p)>1||(kind==='portal'&&this.devices.filter(d=>d.owner===p.id&&d.kind==='portal'&&d.expiresAt>this.t).length>=2)||this.devices.length>=60||this.devices.filter(d=>d.owner===p.id).length>=5)return false;const x=p.x+Math.cos(p.a)*48,y=p.y+Math.sin(p.a)*48;if(!this.isFree(x,y,15)||this.blocked(p.x,p.y,x,y,10,10)||this.devices.some(d=>Math.hypot(d.x-x,d.y-y)<35))return false;this.devices.push({id:this.nextDeviceId++,kind,x,y,owner:p.id,r:def.r,a:p.a,hp:kind==='turret'?55:35,charges:2,expiresAt:this.t+def.life,next:this.t+.8,used:new Map()});if(kind==='smokeemitter')this.smokes.push({x,y,t:0,life:def.life});this.ev.push({k:'build',kind,x,y,id:p.id});return true;}
+  updateDevices(){for(const d of this.devices){if(d.expiresAt<=this.t||d.next>this.t)continue;d.next=this.t+.15;this.deviceWorld(d);if(d.expiresAt<=this.t)continue;for(const q of this.players.values()){if(!q.alive||(q.prot>0&&['slowtrap','shocktrap','snare','repulsor','gravitywell','jammer','turret'].includes(d.kind))||feet(q)>12||Math.hypot(q.x-d.x,q.y-d.y)>d.r||this.blocked(d.x,d.y,q.x,q.y,8,feet(q)+10))continue;if((d.used.get(q.id)||0)>this.t)continue;if(this.extraDevice(d,q)){if(d.expiresAt<=this.t)break;continue;}switch(d.kind){case 'medstation':if(q.hp<100){q.hp=Math.min(100,q.hp+5);d.used.set(q.id,this.t+1);q.dirty=true;}break;case 'supplystation':{const e=q.inv[q.sel];if(Array.isArray(e)&&!WEAPONS[e[0]].kind?.includes('melee')&&e[1]<WEAPONS[e[0]].mag){e[1]=WEAPONS[e[0]].mag;q.rl=0;q.dirty=true;d.used.set(q.id,this.t+5);}break;}case 'jumppad':if(q.grounded&&q.stance!=='prone'){q.vz=310;q.grounded=false;d.used.set(q.id,this.t+2);}break;case 'slowtrap':if(q.id!==d.owner){this.buff(q,'slowed',4);d.expiresAt=this.t;}break;case 'shocktrap':if(q.id!==d.owner){q.stun=Math.max(q.stun,this.active(q,'insulator')?.245:this.active(q,'painkiller')?.35:.7);this.damage(q,12,d.owner,d.kind,q.x,q.y);d.expiresAt=this.t;}break;}if(d.expiresAt<=this.t)break;}}this.devices=this.devices.filter(d=>d.expiresAt>this.t);}
+  extraDevice(d,q){const enemy=q.id!==d.owner,mark=(sec)=>d.used.set(q.id,this.t+sec),dx=q.x-d.x,dy=q.y-d.y,l=Math.hypot(dx,dy)||1;
+    switch(d.kind){
+    case 'armorstation':if(q.armor<45){q.armor=Math.min(45,q.armor+5);q.dirty=true;mark(2);}break;
+    case 'cleanstation':this.cleanse(q);mark(3);break;
+    case 'focusstation':this.buff(q,'focus',3);mark(2);break;
+    case 'speedpad':if(q.grounded&&q.stance!=='prone'){q.kvx+=Math.cos(d.a)*380;q.kvy+=Math.sin(d.a)*380;this.buff(q,'sprintstim',2);mark(3);}break;
+    case 'repulsor':if(enemy){q.kvx+=dx/l*370;q.kvy+=dy/l*370;mark(3);}break;
+    case 'gravitywell':if(enemy){q.kvx-=dx/l*220;q.kvy-=dy/l*220;mark(2);}break;
+    case 'snare':if(enemy){this.buff(q,'rooted',1.2);d.expiresAt=this.t;}break;
+    case 'alarm':if(enemy){d.alert=this.t+4;mark(1);}break;
+    case 'jammer':if(enemy){this.buff(q,'jammed',2);mark(1);}break;
+    case 'portal':{const other=this.devices.find(o=>o!==d&&o.kind==='portal'&&o.owner===d.owner&&o.expiresAt>this.t);if(other&&q.grounded){const x=other.x+Math.cos(other.a)*30,y=other.y+Math.sin(other.a)*30;if(this.isFree(x,y,PR+2)&&![...this.players.values()].some(p=>p!==q&&p.alive&&Math.hypot(p.x-x,p.y-y)<PR*2)){q.x=x;q.y=y;q.kvx=q.kvy=0;mark(4);other.used.set(q.id,this.t+4);}}break;}
+    case 'turret':if(enemy&&d.fireAt<=this.t&&!this.blocked(d.x,d.y,q.x,q.y,18,feet(q)+stanceOf(q).height*.5)){d.a=Math.atan2(dy,dx);this.ev.push({k:'devicefire',x:d.x,y:d.y,tx:q.x,ty:q.y,z:18,tz:feet(q)+stanceOf(q).height*.5});this.damage(q,6,d.owner,d.kind,q.x,q.y);d.fireAt=this.t+1;mark(1);}break;
+    default:return false;
+    }return true;
+  }
+  deviceWorld(d){const near=o=>Math.hypot(o.x-d.x,o.y-d.y)<d.r&&!this.blocked(d.x,d.y,o.x,o.y,8,5);
+    if(d.kind==='firestation')this.fires=this.fires.filter(f=>!near(f));
+    if(d.kind==='mineclear')this.mines=this.mines.filter(m=>m.owner===d.owner||!near(m));
+    if(d.kind==='repairdrone'&&(d.workAt||0)<=this.t){for(const c of this.covers)if(c.owner===d.owner&&Math.hypot(c.x+c.w/2-d.x,c.y+c.h/2-d.y)<d.r&&!this.walls.some(w=>w!==c&&segRect(d.x,d.y,c.x+c.w/2,c.y+c.h/2,w)))c.hp=Math.min(c.maxHp,c.hp+8);d.workAt=this.t+1;}
+    
+    if(d.kind==='turret'&&d.fireAt==null)d.fireAt=this.t;
+  }
   finishUse(p) {
     const u = p.use; p.use = null;
     if (!u || p.inv[u.slot] !== u.k) return;
     if (u.k === 'medkit') { p.hp = Math.min(100, p.hp + 60); this.ev.push({ k: 'heal', id: p.id, x: p.x, y: p.y }); }
     else if (u.k === 'drink') { p.bst = 15; this.ev.push({ k: 'boost', id: p.id, x: p.x, y: p.y }); }
+    else if(u.k==='bandage')p.hp=Math.min(100,p.hp+25);
+    else if(u.k==='trauma'){p.hp=Math.min(100,p.hp+40);p.stun=p.blind=0;delete p.fx.slowed;}
+    else if(u.k==='armorplate')p.armor=Math.min(45,p.armor+25);
+    else if(u.k==='heavyarmor')p.armor=45;
+    else if(u.k==='repairkit'){const c=this.repairTarget(p);if(!c){p.dirty=true;return;}c.hp=Math.min(c.maxHp,c.hp+120);}
+    else if(this.useExtra(p,u.k)===false){p.dirty=true;return;}
+    else if(TACTICAL[u.k]){const duration={sprintstim:8,focus:12,blastvest:18,painkiller:12,jumpstim:12,quickloader:15,scanner:8,regen:10}[u.k];if(duration)this.buff(p,u.k,duration);}
     p.inv[u.slot] = 0; p.dirty = true;
+  }
+  cleanse(p){p.stun=0;p.blind=0;for(const k of ['slowed','rooted','jammed'])delete p.fx[k];p.dirty=true;}
+  moveForward(p,max){if(!p.grounded||p.z>1)return false;let dist=0;for(let d=5;d<=max;d+=5){const x=p.x+Math.cos(p.a)*d,y=p.y+Math.sin(p.a)*d;if(!this.isFree(x,y,PR+2)||[...this.players.values()].some(q=>q!==p&&q.alive&&Math.hypot(q.x-x,q.y-y)<PR*2))break;dist=d;}if(dist<15)return false;p.x+=Math.cos(p.a)*dist;p.y+=Math.sin(p.a)*dist;p.kvx=p.kvy=0;return true;}
+  useExtra(p,k){const near=(o,r)=>Math.hypot(o.x-p.x,o.y-p.y)<r&&!this.blocked(p.x,p.y,o.x,o.y,eyeOf(p),5);
+    switch(k){
+    case 'dashpack':if(!this.moveForward(p,100))return false;this.buff(p,'sprintstim',1.5);break;
+    case 'blink':return this.moveForward(p,200);
+    case 'emergency':if(p.hp>=100)return false;p.hp=Math.min(100,p.hp+18);break;
+    case 'armorcell':if(p.armor>=45)return false;p.armor=Math.min(45,p.armor+15);break;
+    case 'cleanser':this.cleanse(p);break;
+    case 'fireproof':case 'insulator':case 'goggles':this.buff(p,k,15);break;
+    case 'stabilizer':case 'powerglove':this.buff(p,k,10);break;
+    case 'adrenaline':this.buff(p,k,6);break;
+    case 'guardcell':this.buff(p,k,8);break;
+    case 'magbox':{let used=false;for(const e of p.inv)if(Array.isArray(e)&&e[1]<WEAPONS[e[0]].mag){e[1]=WEAPONS[e[0]].mag;used=true;}if(!used)return false;p.rl=0;break;}
+    case 'lootcrate':{if(this.items.length>MAX_LOOT-3)return false;let count=0;const keys=['rifle','smg','shotgun','dmr'];for(let n=0;n<3;n++){for(let j=0;j<20;j++){const a=rnd(0,Math.PI*2),r=rnd(25,65),x=p.x+Math.cos(a)*r,y=p.y+Math.sin(a)*r;if(!this.isFree(x,y,12)||this.blocked(p.x,p.y,x,y,8,8))continue;const w=keys[Math.floor(Math.random()*keys.length)];if(n===0)this.addItem('gun',x,y,w,WEAPONS[w].mag);else this.addItem(n===1?'bandage':'armorplate',x,y);count++;break;}if(n===0&&!count)return false;}if(!count)return false;break;}
+    case 'minesweeper':{const before=this.mines.length;this.mines=this.mines.filter(m=>!near(m,150));if(before===this.mines.length)return false;break;}
+    case 'extinguisher':{const before=this.fires.length+this.smokes.length;this.fires=this.fires.filter(f=>!near(f,160));this.smokes=this.smokes.filter(f=>!near(f,160));if(before===this.fires.length+this.smokes.length)return false;break;}
+    default:return undefined;
+    }return true;
   }
   plantMine(p) {
     const mine = this.mines.filter((m) => m.owner === p.id);
@@ -456,7 +546,7 @@ class Game {
     const stats=attachmentStats(p.inv[p.sel]);
     const n = wi.pel || 1;
     for (let k = 0; k < n; k++) {
-      const spread = wi.spread * (p.in.ads ? 0.42 : 1) * stats.spread * (p.grounded? (p.stance==='prone'?.68:p.stance==='crouch'?.82:1):1.8);
+      const spread = wi.spread * (p.in.ads ? 0.42 : 1) * stats.spread * (p.grounded? (p.stance==='prone'?.88:p.stance==='crouch'?.82:1):(this.active(p,'stabilizer')?1.15:1.8)) * (this.active(p,'focus')?.8:1);
       const a = p.a + (Math.random() * 2 - 1) * spread;
       const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       const b = {
@@ -497,7 +587,7 @@ class Game {
       if (this.blocked(p.x, p.y, q.x, q.y,eyeOf(p),z)) continue;
       hit.add(q.id);
       q.kvx += dx / (d || 1) * kb; q.kvy += dy / (d || 1) * kb;
-      if (wi.stun) q.stun = Math.max(q.stun, wi.stun);
+      if (wi.stun) q.stun = Math.max(q.stun, wi.stun*(this.active(q,"insulator")?.35:this.active(q,"painkiller")?.5:1));
       this.damage(q, md, p.id, key, q.x, q.y);
     }
     const ex=p.x+Math.cos(p.a)*range,ey=p.y+Math.sin(p.a)*range;
@@ -523,12 +613,15 @@ class Game {
   }
   hitPlayer(b, p, hx, hy) {
     if (b.kb) { const l = Math.hypot(b.vx, b.vy) || 1; p.kvx += b.vx / l * b.kb; p.kvy += b.vy / l * b.kb; }
-    if (b.stun) p.stun = Math.max(p.stun, b.stun);
+    if (b.stun) p.stun = Math.max(p.stun, b.stun*(this.active(p,'insulator')?.35:this.active(p,'painkiller')?.5:1));
     this.damage(p, b.dmg, b.owner, b.w, hx, hy, b.quiet);
   }
   damage(t, amt, by, w, x, y, quiet = false) {
     if (!t.alive || t.prot > 0 || amt <= 0) return false;
-    t.hp -= amt;
+    if((WEAPONS[w]?.kind==='melee'||w==='bat')&&this.players.has(by)&&this.active(this.players.get(by),'powerglove'))amt*=1.2;
+    if(this.active(t,'guardcell')){amt-=Math.min(20,amt*.35);delete t.fx.guardcell;t.dirty=true;}
+    const absorbed=Math.min(t.armor||0,amt*.45);t.armor=Math.max(0,(t.armor||0)-absorbed);if(absorbed)t.dirty=true;
+    t.hp -= amt-absorbed;
     const killed = t.hp <= 0;
     if (killed || !quiet) this.ev.push({ k: 'hit', x, y, kill: killed, by, target: t.id });
     if (killed) this.kill(t, by, w);
@@ -543,20 +636,24 @@ class Game {
     else this.feed(`${t.name} 자폭 [${WNAME[w] || w}]`);
   }
   explode(x, y, r, dmg, by, w, z=0) {
+    // All explosive weapons use the same reduced blast falloff; no one-hit full-HP blasts.
+    r *= .78; dmg = Math.min(70,dmg*.66);
     this.ev.push({ k: 'boom', x, y, r, w, z });
     for (const p of [...this.players.values()]) {
       if (!p.alive || p.prot > 0) continue;
       const d = Math.hypot(p.x - x, p.y - y, Math.max(0,z-topOf(p),feet(p)-z));
-      if (d > r + PR || this.blocked(x, y, p.x, p.y,z,feet(p)+stanceOf(p).height*.5)) continue;
-      const f = 1 - 0.65 * Math.min(1, d / r), l = d || 1;
-      p.kvx += (p.x - x) / l * 320 * f; p.kvy += (p.y - y) / l * 320 * f;
-      this.damage(p, Math.round(dmg * f * (p.id === by ? 0.6 : 1)), by, w, p.x, p.y);
+      if (d >= r || this.blocked(x, y, p.x, p.y,z,feet(p)+stanceOf(p).height*.5)) continue;
+      const f = Math.max(0,1-d/r)**1.25, l = d || 1;
+      p.kvx += (p.x - x) / l * 180 * f; p.kvy += (p.y - y) / l * 180 * f;
+      this.damage(p, Math.round(dmg * f * (p.id === by ? 0.8 : 1) * (this.active(p,"blastvest")?.7:1)), by, w, p.x, p.y);
     }
     for(const c of [...this.covers]){const d=Math.hypot(c.x+c.w/2-x,c.y+c.h/2-y);if(d<r)this.damageCover(c,dmg*(1-d/r*.7));}
+    for(const d of this.devices){const dist=Math.hypot(d.x-x,d.y-y);if(dist<r&&!this.blocked(x,y,d.x,d.y,z,8)){d.hp-=dmg*(1-dist/r);if(d.hp<=0)d.expiresAt=this.t;}}
     const chain = this.mines.filter((m) => Math.hypot(m.x - x, m.y - y) < r * 0.9);
     if (chain.length) {
       this.mines = this.mines.filter((m) => !chain.includes(m));
-      for (const m of chain) this.explode(m.x, m.y, 115, 90, m.owner, 'mine');
+      // Nearby mines are destroyed instead of stacking multiple blast hits in one tick.
+      for (const m of chain) this.ev.push({k:'wall',x:m.x,y:m.y,z:2,material:'stone'});
     }
   }
 
@@ -571,10 +668,11 @@ class Game {
     this.updateBullets();
     this.updateGrenades();
     this.updateMines();
+    this.updateDevices();
     for (const f of this.fires) {
       f.t += DT;
       for (const q of [...this.players.values()]) {
-        if (q.alive && q.prot <= 0 && Math.hypot(q.x - f.x, q.y - f.y) < f.r + PR * 0.5) this.damage(q, 24 * DT, f.owner, 'molotov', q.x, q.y, true);
+        if (q.alive && q.prot <= 0 && feet(q)<25 && Math.hypot(q.x - f.x, q.y - f.y) < f.r && !this.blocked(f.x,f.y,q.x,q.y,5,feet(q)+10)) this.damage(q, 12 * DT * (this.active(q,'fireproof')?.35:1), f.owner, 'molotov', q.x, q.y, true);
       }
     }
     this.fires = this.fires.filter((f) => f.t < f.life);
@@ -597,8 +695,10 @@ class Game {
     if (p.stun > 0) p.stun -= DT;
     if (p.blind > 0) p.blind -= DT;
     p.a = i.angle; p.pitch = i.pitch || 0;
-    if(p.grounded&&i.stance&&STANCES[i.stance])p.stance=i.stance;
-    if(i.jump&&p.grounded&&p.stun<=0&&p.stance!=='prone'){p.stance='stand';i.stance='stand';p.vz=JUMP_SPEED;p.grounded=false;}
+    for(const k of Object.keys(p.fx))if(p.fx[k]<=this.t)delete p.fx[k];
+    if(this.active(p,'regen'))p.hp=Math.min(100,p.hp+3*DT);
+    if(p.grounded&&i.stance&&STANCES[i.stance]&&p.stance!==i.stance&&this.t>=p.stanceLock){const slow=p.stance==='prone'||i.stance==='prone';p.stance=i.stance;p.stanceLock=this.t+(slow?.8:.25);p.cd=Math.max(p.cd,slow?.65:.2);}
+    if(i.jump&&p.grounded&&p.stun<=0&&p.stance!=='prone'&&this.t>=p.stanceLock){p.stance='stand';i.stance='stand';p.vz=JUMP_SPEED*(this.active(p,'jumpstim')?1.25:1);p.grounded=false;}
     i.jump=false;
     if (i.slot !== p.sel) { p.sel = i.slot; p.rl = 0; p.use = null; p.cd = Math.max(p.cd, 0.2); p.dirty = true; }
     p.cd -= DT;
@@ -609,6 +709,7 @@ class Game {
     if (i.use) this.startUse(p);
     i.reload = i.use = i.pick = i.drop = false;
 
+    if(p.use&&p.stun>0&&p.use.k!=='cleanser'){p.use=null;p.dirty=true;}
     if (p.use) { p.use.l -= DT; if (p.use.l <= 0) this.finishUse(p); }
     if (p.rl > 0) {
       p.rl -= DT;
@@ -632,7 +733,7 @@ class Game {
     }
 
     const hw = Array.isArray(held) ? WEAPONS[held[0]] : null;
-    const sp = 230 * stanceOf(p).speed * (p.grounded?1:.83) * (p.bst > 0 ? 1.4 : 1) * (p.use ? 0.6 : 1) * (p.stun > 0 ? 0.2 : 1) * (hw && hw.slow && i.shoot ? hw.slow : 1) * (i.ads && hw && hw.kind !== "melee" ? 0.72 : 1);
+    const sp = 230 * stanceOf(p).speed * (this.active(p,"sprintstim")&&p.bst<=0?1.25:1) * (this.active(p,'rooted')?.12:this.active(p,'slowed')?(this.active(p,'adrenaline')?.8:.55):1) * (this.active(p,'adrenaline')&&p.bst<=0&&!this.active(p,'sprintstim')?1.18:1) * (p.grounded?1:.83) * (p.bst > 0 ? 1.4 : 1) * (p.use ? 0.6 : 1) * (p.stun > 0 ? 0.2 : 1) * (hw && hw.slow && i.shoot ? hw.slow : 1) * (i.ads && hw && hw.kind !== "melee" ? 0.72 : 1);
     p.x += (i.mx * sp + p.kvx) * DT; p.y += (i.my * sp + p.kvy) * DT;
     const dec = Math.exp(-7 * DT); p.kvx *= dec; p.kvy *= dec;
     if (p.bst > 0) { p.bst = Math.max(0, p.bst - DT); if (p.bst === 0) p.dirty = true; }
@@ -676,11 +777,13 @@ class Game {
         if(r&&h){const t=Math.max(r.t,h[0]);if(t<=Math.min(r.end,h[1])&&(!best||t<best.t))best={t,nx:r.nx,ny:r.ny,top:t>r.t+1e-6,wall:w};}
       }
     }
+    for(const d of this.devices){if(d.expiresAt<=this.t)continue;const r=d.kind==='decoy'?14:10, hit=segRect(x0,y0,x1,y1,{x:d.x-r,y:d.y-r,w:r*2,h:r*2},b.r*.5),height=heightInterval(z0,dz,0,d.kind==='decoy'?48:18);if(hit&&height){const t=Math.max(hit.t,height[0]);if(t<=Math.min(hit.end,height[1])&&(!best||t<best.t))best={t,device:d,nx:hit.nx,ny:hit.ny};}}
+    if(b.kind==='rocket')for(const d of this.devices){if(d.kind!=='interceptor'||d.owner===b.owner||d.expiresAt<=this.t||d.charges<=0)continue;const len=dx*dx+dy*dy||1,at=clamp(((d.x-x0)*dx+(d.y-y0)*dy)/len,0,1),xx=x0+dx*at,yy=y0+dy*at,zz=z0+dz*at;if(at<(best?.t??Infinity)&&Math.hypot(xx-d.x,yy-d.y,Math.max(0,zz-15))<d.r&&!this.blocked(d.x,d.y,xx,yy,12,zz)){d.charges--;if(d.charges===0)d.expiresAt=this.t;this.ev.push({k:'intercept',x:xx,y:yy,z:zz});return false;}}
     const wallT = best ? best.t : Infinity;
     const l2 = dx * dx + dy * dy || 1e-9;
     for (const p of this.players.values()) {
       if (!p.alive || p.id === b.owner || p.prot > 0 || b.hit.has(p.id)) continue;
-      const center=((p.x-x0)*dx+(p.y-y0)*dy)/l2, radius=PR+b.r;
+      const center=((p.x-x0)*dx+(p.y-y0)*dy)/l2, radius=(p.stance==='prone'?24:PR)+b.r;
       const perpendicular=(p.x-x0-dx*center)**2+(p.y-y0-dy*center)**2;
       if(perpendicular>radius*radius)continue;
       const span=Math.sqrt(Math.max(0,radius*radius-perpendicular)/l2),height=heightInterval(z0,dz,feet(p)-b.r,topOf(p)+b.r);
@@ -693,6 +796,7 @@ class Game {
       return !(x1 < -60 || x1 > W + 60 || y1 < -60 || y1 > H + 60);
     }
     const hx = x0 + dx * best.t, hy = y0 + dy * best.t; b.z=Math.max(0,z0+dz*best.t);
+    if(best.device){const d=best.device;d.hp-=b.dmg;if(d.hp<=0)d.expiresAt=this.t;this.ev.push({k:'wall',x:hx,y:hy,z:b.z,material:'metal'});if(b.kind==='rocket')this.explode(hx,hy,b.radius,b.dmg,b.owner,b.w,b.z);return false;}
     if (best.player) {
       const p = best.player;
       if (b.kind === 'rocket') { this.explode(hx, hy, b.radius, b.dmg, b.owner, b.w, b.z ?? EYE); return false; }
@@ -736,12 +840,12 @@ class Game {
         if (g.kind === 'grenade') this.explode(g.x, g.y, 130, 85, g.owner, 'grenade');
         else if (g.kind === 'dynamite') this.explode(g.x, g.y, 185, 125, g.owner, 'dynamite');
         else if (g.kind === 'smoke') { this.smokes.push({ x: g.x, y: g.y, t: 0, life: 11 }); this.ev.push({ k: 'smoke', x: g.x, y: g.y }); }
-        else if (g.kind === 'molotov') { this.fires.push({ x: g.x, y: g.y, t: 0, life: 6, r: 75, owner: g.owner }); this.ev.push({ k: 'fire', x: g.x, y: g.y }); }
+        else if (g.kind === 'molotov') { this.fires.push({ x: g.x, y: g.y, t: 0, life: 5, r: 60, owner: g.owner }); this.ev.push({ k: 'fire', x: g.x, y: g.y }); }
         else if (g.kind === 'flash') {
           this.ev.push({ k: 'flash', x: g.x, y: g.y });
           for (const q of this.players.values()) {
             const d = Math.hypot(q.x - g.x, q.y - g.y);
-            if (q.alive && d < 380 && !this.blocked(g.x, g.y, q.x, q.y)) q.blind = Math.max(q.blind, 3.5 * (1 - d / 760));
+            if (q.alive && d < 260 && !this.blocked(g.x, g.y, q.x, q.y)) q.blind = Math.max(q.blind, 2.0 * (1 - d / 520) * (this.active(q,"goggles")?.3:this.active(q,"painkiller")?.5:1));
           }
         }
         continue;
@@ -773,7 +877,7 @@ class Game {
     }
     if (!boom.length) return;
     this.mines = this.mines.filter((m) => !boom.includes(m));
-    for (const m of boom) this.explode(m.x, m.y, 115, 90, m.owner, 'mine');
+    const detonated=[];for (const m of boom){if(detonated.some(d=>Math.hypot(d.x-m.x,d.y-m.y)<90))continue;detonated.push(m);this.explode(m.x,m.y,115,90,m.owner,'mine');}
   }
 
   /* ---------- 스냅샷 ---------- */
@@ -788,6 +892,7 @@ class Game {
     }
     const out = {
       players,
+      devices:this.devices.map(d=>({id:d.id,kind:d.kind,x:r1(d.x),y:r1(d.y),ttl:Math.ceil(d.expiresAt-this.t),a:r2(d.a||0),hp:Math.ceil(d.hp)})),
       covers:this.covers.map(c=>({id:c.id,kind:c.kind,x:r1(c.x),y:r1(c.y),w:c.w,h:c.h,height:c.height,hp:Math.ceil(c.hp),maxHp:c.maxHp,ttl:Math.ceil(c.expiresAt-this.t)})),
       bullets: this.bullets.map((b) => [r1(b.x), r1(b.y), b.vis, r1(b.z ?? EYE), r1(b.vx), r1(b.vy), r1(b.vz || 0)]),
       mines: this.mines.map((m) => [r1(m.x), r1(m.y), m.arm <= 0 ? 1 : 0]),
