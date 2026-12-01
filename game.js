@@ -189,7 +189,7 @@ function pushOut(p) {
 
 function publicWeapons() {
   const o = {};
-  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, melee: w.kind === 'melee', shape: w.shape, style: w.style }; }
+  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, spread: w.spread || 0, melee: w.kind === 'melee', shape: w.shape, style: w.style }; }
   o.ball = { name: '야구공', mag: 0, col: '#f0f6fc', len: 0, wid: 0 };
   return o;
 }
@@ -262,7 +262,7 @@ class Game {
     let mx = num(m.mx), my = num(m.my); const l = Math.hypot(mx, my);
     if (l > 1) { mx /= l; my /= l; }
     i.mx = mx; i.my = my; i.shoot = !!m.shoot; i.angle = Math.atan2(Math.sin(num(m.angle, i.angle)), Math.cos(num(m.angle, i.angle)));
-    i.pitch = clamp(num(m.pitch), -1.35, 1.35); i.ads = !!m.ads;
+    i.pitch = clamp(num(m.pitch), -1.48, 1.48); i.ads = !!m.ads;
     i.slot = clamp(num(m.slot) | 0, 0, SLOTS - 1);
     if (m.reload) i.reload = true;
     if (m.use) i.use = true;
@@ -403,7 +403,7 @@ class Game {
       const a = p.a + (Math.random() * 2 - 1) * spread;
       const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       const b = {
-        x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8,
+        x: p.x, y: p.y,
         vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: EYE, vz: Math.sin(pitch)*wi.spd,
         w: key, vis: key, owner: p.id, dmg: wi.dmg, life: wi.life, r: wi.rr || 3, kind: wi.kind || 'bullet', hit: new Set(), kb: wi.kb || 0, bounces: 0, bounceLimit: wi.bounceLimit || 2,
         pierce: !!wi.pierce, thru: !!wi.thru, stun: wi.stun || 0, quiet: !!wi.quiet,
@@ -442,7 +442,7 @@ class Game {
       const a = p.a + (Math.random() * 2 - 1) * spread;
       const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       this.bullets.push({
-        x: p.x + Math.cos(p.a) * 8, y: p.y + Math.sin(p.a) * 8, vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: EYE, vz: Math.sin(pitch)*wi.spd,
+        x: p.x, y: p.y, vx: Math.cos(a) * wi.spd * Math.cos(pitch), vy: Math.sin(a) * wi.spd * Math.cos(pitch), z: EYE, vz: Math.sin(pitch)*wi.spd,
         w: 'bat', vis: 'ball', owner: p.id, dmg: wi.dmg, life: wi.life, r: 5, kind: 'ball', hit, kb: 380, bounces: 0,
       });
     }
