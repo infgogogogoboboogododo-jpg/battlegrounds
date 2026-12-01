@@ -114,6 +114,24 @@ const WEAPONS = {
   nova: {"name": "노바 캐논","mag": 3,"rate": 1.2,"rl": 2.8,"dmg": 82,"spd": 600,"spread": 0,"life": 1.6,"col": "#f0abfc","len": 49,"wid": 15,"shape": "nova","style": "energy","kind": "rocket","radius": 140},
   needle: {"name": "니들 블래스터","mag": 18,"rate": 0.24,"rl": 1.7,"dmg": 12,"spd": 1600,"spread": 0,"life": 0.75,"col": "#a3e635","len": 38,"wid": 8,"shape": "needle","style": "energy","pel": 3,"fan": 0.09,"pierce": true},
 };
+// Game-only weapon upgrades, stored per inventory entry, never trusted from clients.
+const ATTACHMENTS = {
+  dot: {name:'레드 도트',slot:'optic',zoom:1.4,mode:'dot',weight:5},
+  holo: {name:'홀로그램 조준기',slot:'optic',zoom:1.75,mode:'dot',weight:5},
+  scope2: {name:'2배 조준경',slot:'optic',zoom:2,mode:'scope',weight:4},
+  scope4: {name:'4배 조준경',slot:'optic',zoom:4,mode:'scope',weight:4},
+  scope6: {name:'6배 조준경',slot:'optic',zoom:6,mode:'scope',weight:3},
+  scope8: {name:'8배 조준경',slot:'optic',zoom:8,mode:'scope',weight:2},
+  vertical: {name:'수직 그립',slot:'grip',spread:.78,recoil:.68,weight:5},
+  angled: {name:'앵글 그립',slot:'grip',spread:.84,recoil:.82,adsSpeed:1.4,weight:5},
+  comp: {name:'보정기',slot:'muzzle',spread:.82,recoil:.78,weight:4},
+  suppressor: {name:'소음기',slot:'muzzle',quiet:true,weight:4},
+};
+const RAIL_GUNS = new Set(['pistol','revolver','deagle','smg','uzi','rifle','ak47','shotgun','sawedoff','autoshotgun','dmr','sniper','antimat','lmg','railgun','pulse','plasma','burstlaser','frost','ricochet','needle','crossbow']);
+const SHORT_GUNS = new Set(['pistol','revolver','deagle','crossbow']);
+function compatible(k,a){const d=ATTACHMENTS[a];return !!d&&RAIL_GUNS.has(k)&&(d.slot==='optic'||(!SHORT_GUNS.has(k)&&(!WEAPONS[k].style||WEAPONS[k].style==='energy'||WEAPONS[k].style==='gun')));}
+function cleanAttachments(k,at){const out={};for(const slot of ['optic','grip','muzzle']){const a=at?.[slot];if(compatible(k,a)&&ATTACHMENTS[a].slot===slot)out[slot]=a;}return out;}
+function attachmentStats(e){const at=cleanAttachments(e?.[0],e?.[2]);let spread=1,recoil=1,quiet=false;for(const a of Object.values(at)){const d=ATTACHMENTS[a];spread*=d.spread||1;recoil*=d.recoil||1;quiet ||= !!d.quiet;}return {spread,recoil,quiet};}
 const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite'];
 const FUSE = { smoke: 1.0, grenade: 2.2, dynamite: 3.0, flash: 1.2, molotov: 1.3 };
 const WNAME = { grenade: '수류탄', mine: '지뢰', ball: '야구공', molotov: '화염병', dynamite: '다이너마이트' };
@@ -130,6 +148,7 @@ const LOOT = [
   ['chair', 5], ['stop_sign', 5], ['spoon', 5], ['broom', 5], ['toiletbrush', 5], ['poolnoodle', 5], ['guitar', 5], ['brick', 5], ['trafficcone', 5], ['spear', 3], ['axe', 3], ['toaster', 5], ['watergun', 5], ['pizza', 5], ['rubberduck', 5], ['soap', 5], ['remote', 5], ['pulse', 5], ['nova', 3], ['needle', 5],
   ['medkit', 9], ['drink', 7], ['mine', 6], ['grenade', 8], ['smoke', 4], ['molotov', 6], ['flash', 5], ['dynamite', 3],
 ];
+for(const [k,a] of Object.entries(ATTACHMENTS))LOOT.push([k,a.weight]);
 const LOOT_TOTAL = LOOT.reduce((s, e) => s + e[1], 0);
 const USE_TIME = { medkit: 2.5, drink: 1.5 };
 
@@ -189,7 +208,7 @@ function pushOut(p) {
 
 function publicWeapons() {
   const o = {};
-  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, spread: w.spread || 0, melee: w.kind === 'melee', shape: w.shape, style: w.style }; }
+  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, spread: w.spread || 0, melee: w.kind === 'melee', rate:w.rate, shape: w.shape, style: w.style }; }
   o.ball = { name: '야구공', mag: 0, col: '#f0f6fc', len: 0, wid: 0 };
   return o;
 }
@@ -206,7 +225,7 @@ class Game {
   }
 
   worldInfo() {
-    return { W, H, walls: WALLS.map(w=>({...w,height:wallHeight(w)})), playerR: PR, eye: EYE, playerHeight: PLAYER_HEIGHT, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS };
+    return { W, H, walls: WALLS.map(w=>({...w,height:wallHeight(w)})), playerR: PR, eye: EYE, playerHeight: PLAYER_HEIGHT, weapons: publicWeapons(), order: Object.keys(WEAPONS), slots: SLOTS, attachments: ATTACHMENTS, compatible: Object.fromEntries(Object.keys(WEAPONS).map(k=>[k,Object.keys(ATTACHMENTS).filter(a=>compatible(k,a))])) };
   }
   feed(msg) { this.feedQ.push(msg); }
   takeFeed() { const f = this.feedQ; this.feedQ = []; return f; }
@@ -254,7 +273,7 @@ class Game {
   }
   respawn(p) {
     p.hp = 100; p.alive = true; p.inv = [0, 0, 0, 0]; p.rl = 0; p.use = null; p.bst = 0;
-    p.kvx = p.kvy = 0; p.prot = 2; p.cd = 0.3; p.dirty = true; p.stun = 0; p.blind = 0;
+    p.kvx = p.kvy = 0; p.prot = 2; p.cd = 0.3; p.dirty = true; p.stun = 0; p.blind = 0; p.swing=null;
     this.place(p);
   }
   setInput(p, m) {
@@ -268,6 +287,7 @@ class Game {
     if (m.use) i.use = true;
     if (m.pick) i.pick = true;
     if (m.drop) i.drop = true;
+    if (['optic','grip','muzzle'].includes(m.detach)) i.detach=m.detach;
   }
   heldKey(p) {
     const e = p.inv[p.sel];
@@ -276,14 +296,14 @@ class Game {
   meMsg(p) {
     p.dirty = false;
     return {
-      t: 'me', inv: p.inv.map((e) => (Array.isArray(e) ? [e[0], e[1]] : e)),
+      t: 'me', inv: p.inv.map((e) => (Array.isArray(e) ? [e[0], e[1], cleanAttachments(e[0],e[2])] : e)),
       rl: r2(p.rl), rd: r2(p.rd), use: p.use ? { l: r2(p.use.l), d: p.use.d } : null, bst: r1(p.bst), bl: r1(Math.max(0, p.blind)),
     };
   }
 
   /* ---------- 아이템 ---------- */
-  addItem(kind, x, y, w = '', ammo = 0, cd = 0, lifetime = LOOT_LIFETIME) {
-    this.items.push({ id: this.nextItemId++, kind, x, y, w, ammo, cd: this.t + cd, expiresAt: this.t + lifetime });
+  addItem(kind, x, y, w = '', ammo = 0, cd = 0, lifetime = LOOT_LIFETIME, attachments = {}) {
+    this.items.push({ id: this.nextItemId++, kind, x, y, w, ammo, attachments: cleanAttachments(w,attachments), cd: this.t + cd, expiresAt: this.t + lifetime });
     this.itemsVer++;
   }
   dropEntry(e, x, y, cd = 1.2) {
@@ -296,7 +316,7 @@ class Game {
       }
       if (!found) return;
     }
-    if (Array.isArray(e)) this.addItem('gun', x, y, e[0], e[1], cd, DROP_LIFETIME); else this.addItem(e, x, y, '', 0, cd, DROP_LIFETIME);
+    if (Array.isArray(e)) this.addItem('gun', x, y, e[0], e[1], cd, DROP_LIFETIME,e[2]); else this.addItem(e, x, y, '', 0, cd, DROP_LIFETIME);
   }
   spawnLoot() {
     let r = Math.random() * LOOT_TOTAL, key = LOOT[0][0];
@@ -304,7 +324,7 @@ class Game {
     for (let n = 0; n < 20; n++) {
       const x = rnd(40, W - 40), y = rnd(40, H - 40);
       if (!this.isFree(x, y, 26)) continue;
-      if (WEAPONS[key]) this.addItem('gun', x, y, key, WEAPONS[key].mag); else this.addItem(key, x, y);
+      if (WEAPONS[key]) this.addItem('gun', x, y, key, WEAPONS[key].mag); else if(ATTACHMENTS[key])this.addItem('attachment',x,y,key);else this.addItem(key, x, y);
       return;
     }
   }
@@ -329,7 +349,7 @@ class Game {
   takeItem(p, idx, slot) {
     const it = this.items.splice(idx, 1)[0];
     this.itemsVer++;
-    p.inv[slot] = it.kind === 'gun' ? [it.w, it.ammo] : it.kind;
+    p.inv[slot] = it.kind === 'gun' ? [it.w, it.ammo, cleanAttachments(it.w,it.attachments)] : it.kind;
     p.dirty = true;
     if (slot === p.sel) { p.rl = 0; p.use = null; }
     this.ev.push({ k: 'pick', id: p.id, x: it.x, y: it.y, t: it.kind, w: it.w });
@@ -338,16 +358,29 @@ class Game {
     let bi = -1, bd = PICK_RANGE;
     this.items.forEach((it, k) => {
       if (this.t < it.cd) return;
+      if(it.kind==='attachment'){const e=p.inv[p.sel],a=ATTACHMENTS[it.w];if(!Array.isArray(e)||!compatible(e[0],it.w)||e[2]?.[a.slot]===it.w)return;}
       const d = Math.hypot(it.x - p.x, it.y - p.y);
       if (d < bd && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, 0))) { bd = d; bi = k; }
     });
     if (bi < 0) return;
+    const it=this.items[bi];
+    if(it.kind==='attachment'){
+      const e=p.inv[p.sel],a=ATTACHMENTS[it.w];
+      if(!Array.isArray(e)||!compatible(e[0],it.w))return;
+      e[2]=cleanAttachments(e[0],e[2]);const old=e[2][a.slot];
+      if(old===it.w)return;
+      this.items.splice(bi,1);this.itemsVer++;
+      e[2][a.slot]=it.w;p.dirty=true;
+      if(old)this.addItem('attachment',p.x,p.y,old,0,1.5,DROP_LIFETIME);
+      this.ev.push({k:'pick',id:p.id,x:it.x,y:it.y,t:it.kind,w:it.w});return;
+    }
     const slot = this.freeSlot(p);
     if (slot >= 0) { this.takeItem(p, bi, slot); return; }
     const old = p.inv[p.sel];
     this.takeItem(p, bi, p.sel);
     if (old) this.dropEntry(old, p.x, p.y, 1.5);
   }
+  detach(p,slot){const e=p.inv[p.sel];if(!Array.isArray(e))return;const at=cleanAttachments(e[0],e[2]),a=at[slot];if(!a)return;delete at[slot];e[2]=at;p.dirty=true;this.addItem('attachment',p.x,p.y,a,0,1.5,DROP_LIFETIME);}
   dropHeld(p) {
     const e = p.inv[p.sel];
     if (!e) return;
@@ -397,9 +430,10 @@ class Game {
 
   /* ---------- 공격 ---------- */
   fire(p, key, wi) {
+    const stats=attachmentStats(p.inv[p.sel]);
     const n = wi.pel || 1;
     for (let k = 0; k < n; k++) {
-      const spread = wi.spread * (p.in.ads ? 0.42 : 1);
+      const spread = wi.spread * (p.in.ads ? 0.42 : 1) * stats.spread;
       const a = p.a + (Math.random() * 2 - 1) * spread;
       const pitch = clamp((p.pitch || 0) + (Math.random()*2-1)*spread, -1.45, 1.45);
       const b = {
@@ -416,21 +450,32 @@ class Game {
       if (key === 'boomerang') { b.phase = 'out'; b.dist = 0; b.maxd = 430; b.spd = wi.spd; b.r = 9; }
       this.bullets.push(b);
     }
-    this.ev.push({ k: 'shot', id: p.id, w: key, x: p.x, y: p.y, a: p.a });
+    this.ev.push({ k: 'shot', id: p.id, w: key, x: p.x, y: p.y, a: p.a, recoil:stats.recoil, quiet:stats.quiet });
+  }
+  beginMelee(p,wi,key,entry){
+    const duration=wi.rate, delay=wi.fast?.033:Math.max(.07,Math.min(.28,duration*.36));
+    p.swing={entry,key,at:this.t+delay,end:this.t+duration,hit:false};p.cd=duration;
+    this.ev.push({k:'swing',id:p.id,x:p.x,y:p.y,a:p.a,r:wi.range,arc:wi.arc,w:key,duration,delay});
   }
   melee(p, wi, key) {
     const range = wi.range || 70, arc = wi.arc || 1.0, md = wi.mdmg || 22, kb = wi.kb || 460;
-    if (!wi.fast) this.ev.push({ k: 'swing', id: p.id, x: p.x, y: p.y, a: p.a, r: range, arc, w: key });
     const hit = new Set();
     for (const q of [...this.players.values()]) {
       if (q === p || !q.alive || q.prot > 0) continue;
       const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
-      if (Math.abs(p.pitch || 0) > 1.05 || d > range || Math.abs(wrapAng(Math.atan2(dy, dx) - p.a)) > arc) continue;
+      // Test the target capsule against a short attack cone at the actual strike height.
+      const reach=Math.min(range, Math.max(40,(wi.len||30)*.8+28));
+      if(d>reach+PR*.4)continue;
+      const angle=Math.abs(wrapAng(Math.atan2(dy,dx)-p.a));
+      const tolerance=Math.asin(Math.min(.95,PR/Math.max(PR,d)));
+      if(angle>Math.min(.82,arc*.55)+tolerance*.55)continue;
+      const z=EYE+Math.tan(p.pitch||0)*Math.max(8,d-PR*.65);
+      if(z< -6||z>PLAYER_HEIGHT+8)continue;
       if (this.blocked(p.x, p.y, q.x, q.y)) continue;
       hit.add(q.id);
       q.kvx += dx / (d || 1) * kb; q.kvy += dy / (d || 1) * kb;
       if (wi.stun) q.stun = Math.max(q.stun, wi.stun);
-      this.damage(q, md, p.id, key, q.x, q.y, !!wi.fast);
+      this.damage(q, md, p.id, key, q.x, q.y);
     }
     return hit;
   }
@@ -467,7 +512,7 @@ class Game {
   kill(t, by, w) {
     t.hp = 0; t.alive = false; t.deaths++; t.respawnAt = this.t + 4; t.rl = 0; t.use = null; t.dirty = true;
     for (const e of t.inv) if (e) this.dropEntry(e, t.x + rnd(-30, 30), t.y + rnd(-30, 30), 0.8);
-    t.inv = [0, 0, 0, 0];
+    t.inv = [0, 0, 0, 0]; t.swing=null;
     const killer = this.players.get(by);
     if (killer && killer !== t) { killer.score++; this.feed(`${killer.name} ▸ ${t.name}  [${WNAME[w] || w}]`); }
     else this.feed(`${t.name} 자폭 [${WNAME[w] || w}]`);
@@ -518,7 +563,7 @@ class Game {
     const i = p.in;
     if (!p.alive) {
       if (this.t >= p.respawnAt) this.respawn(p);
-      i.reload = i.use = i.pick = i.drop = false;
+      i.reload = i.use = i.pick = i.drop = false; i.detach=null;
       return;
     }
     if (p.prot > 0) p.prot -= DT;
@@ -527,6 +572,7 @@ class Game {
     p.a = i.angle; p.pitch = i.pitch || 0;
     if (i.slot !== p.sel) { p.sel = i.slot; p.rl = 0; p.use = null; p.cd = Math.max(p.cd, 0.2); p.dirty = true; }
     p.cd -= DT;
+    if (i.detach) this.detach(p,i.detach);i.detach=null;
     if (i.drop) this.dropHeld(p);
     if (i.pick) this.manualPick(p);
     if (i.reload) this.startReload(p);
@@ -545,10 +591,10 @@ class Game {
     }
 
     const held = p.inv[p.sel];
+    if(p.swing){const s=p.swing;if(s.entry!==held||p.stun>0||p.rl>0||p.use){p.swing=null;}else{if(!s.hit&&this.t>=s.at){s.hit=true;const wi=WEAPONS[s.key];if(wi.kind==='bat')this.swing(p,held,wi);else this.melee(p,wi,s.key);}if(this.t>=s.end)p.swing=null;}}
     if (i.shoot && Array.isArray(held) && p.cd <= 0 && p.rl <= 0 && !p.use && p.stun <= 0) {
       const wi = WEAPONS[held[0]];
-      if (wi.kind === 'bat') { this.swing(p, held, wi); p.cd = wi.rate; }
-      else if (wi.kind === 'melee') { this.melee(p, wi, held[0]); p.cd = wi.rate; }
+      if (wi.kind === 'bat'||wi.kind==='melee') { this.beginMelee(p,wi,held[0],held); }
       else if (held[1] > 0) {
         this.fire(p, held[0], wi); held[1]--; p.cd = wi.rate; p.dirty = true;
         if (held[1] === 0) this.startReload(p);
@@ -699,7 +745,7 @@ class Game {
       players.push({
         id: p.id, name: p.name, x: r1(p.x), y: r1(p.y), a: r2(p.a), pitch:r2(p.pitch || 0), hp: Math.max(0, Math.ceil(p.hp)), alive: p.alive, st: p.stun > 0 ? 1 : 0,
         rt: p.alive ? 0 : Math.max(0, r1(p.respawnAt - this.t)), score: p.score, deaths: p.deaths,
-        h: p.alive ? this.heldKey(p) : '', bst: p.bst > 0 ? 1 : 0, u: p.use ? 1 : 0,
+        h: p.alive ? this.heldKey(p) : '', at: cleanAttachments(this.heldKey(p),p.inv[p.sel]?.[2]), sw:p.swing? r2(Math.max(0,p.swing.end-this.t)):0, bst: p.bst > 0 ? 1 : 0, u: p.use ? 1 : 0,
       });
     }
     const out = {
@@ -714,7 +760,7 @@ class Game {
     this.ev = [];
     return out;
   }
-  itemsSnapshot() { return this.items.map((it) => [it.id, it.kind, r1(it.x), r1(it.y), it.w, r2(Math.max(0, it.expiresAt - this.t)), r2(Math.max(0, it.cd - this.t))]); }
+  itemsSnapshot() { return this.items.map((it) => [it.id, it.kind, r1(it.x), r1(it.y), it.w, r2(Math.max(0, it.expiresAt - this.t)), r2(Math.max(0, it.cd - this.t)),it.attachments]); }
 }
 
-module.exports = { Game, TICK, WALLS, WEAPONS, ITEM_KINDS, segRect };
+module.exports = { Game, TICK, WALLS, WEAPONS, ITEM_KINDS, ATTACHMENTS, compatible, segRect };
