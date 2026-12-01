@@ -1,11 +1,12 @@
 'use strict';
 /* 서버 권위 게임 시뮬레이션. 네트워크 코드는 server.js 에 있고, 여기엔 규칙만 있다. */
 
-const W = 1600, H = 900, PR = 16, TICK = 30, DT = 1 / TICK, SLOTS = 4;
+const W = 3200, H = 1800, PR = 16, TICK = 30, DT = 1 / TICK, SLOTS = 4;
 
 const LOOT_LIFETIME = 120, DROP_LIFETIME = 90;
+const BORDER = 36, PICK_RANGE = 100, INITIAL_LOOT = 360, MAX_LOOT = 480;
 
-const WALLS = [
+const DISTRICT = [
   // 네 모서리 L자 건물
   { x: 200, y: 150, w: 240, h: 20 }, { x: 200, y: 150, w: 20, h: 160 },
   { x: 1160, y: 150, w: 240, h: 20 }, { x: 1380, y: 150, w: 20, h: 160 },
@@ -20,6 +21,24 @@ const WALLS = [
   { x: 760, y: 150, w: 80, h: 20 }, { x: 760, y: 730, w: 80, h: 20 },
   { x: 480, y: 250, w: 20, h: 100 }, { x: 1100, y: 550, w: 20, h: 100 },
   { x: 1100, y: 250, w: 20, h: 100 }, { x: 480, y: 550, w: 20, h: 100 },
+];
+
+// Four distinct districts, separated by open streets. Outer walls are physical.
+const WALLS = [
+  {x:0,y:0,w:W,h:BORDER,outer:true}, {x:0,y:H-BORDER,w:W,h:BORDER,outer:true},
+  {x:0,y:BORDER,w:BORDER,h:H-2*BORDER,outer:true}, {x:W-BORDER,y:BORDER,w:BORDER,h:H-2*BORDER,outer:true},
+  ...DISTRICT,
+  ...DISTRICT.map(r => ({x:W-r.x-r.w,y:r.y,w:r.w,h:r.h})),
+  ...DISTRICT.map(r => ({x:r.x,y:H-r.y-r.h,w:r.w,h:r.h})),
+  ...DISTRICT.map(r => ({x:W-r.x-r.w,y:H-r.y-r.h,w:r.w,h:r.h})),
+  // Central plaza: open entrances in all four directions.
+  {x:1480,y:780,w:90,h:24}, {x:1630,y:780,w:90,h:24},
+  {x:1480,y:996,w:90,h:24}, {x:1630,y:996,w:90,h:24},
+  {x:1480,y:804,w:24,h:65}, {x:1696,y:804,w:24,h:65},
+  {x:1480,y:931,w:24,h:65}, {x:1696,y:931,w:24,h:65},
+  {x:1580,y:880,w:40,h:40},
+  {x:1530,y:280,w:140,h:28}, {x:1530,y:1492,w:140,h:28},
+  {x:680,y:874,w:150,h:32}, {x:2370,y:874,w:150,h:32},
 ];
 
 /* kind: 없으면 일반 탄, rocket / bat / bolt / boomerang 은 특수 */
@@ -56,22 +75,42 @@ const WEAPONS = {
   pan:         { name: '프라이팬',     mag: 1, rate: 0.7,  rl: 1, col: '#8b949e', len: 32, wid: 6,  kind: 'melee', range: 64, arc: 1.3, mdmg: 26, kb: 720, stun: 0.6 },
   chainsaw:    { name: '전기톱',       mag: 1, rate: 0.09, rl: 1, col: '#e3b341', len: 36, wid: 10, kind: 'melee', range: 60, arc: 1.0, mdmg: 7,  kb: 60, fast: true },
   // --- 추가 무기 / 밈 무기 ---
-  plasma: { name: '플라즈마 캐논', mag: 8, rate: 0.48, rl: 2.1, dmg: 36, spd: 780, spread: 0.02, life: 1.2, col: '#c084fc', len: 42, wid: 10, rr: 8, pierce: true, glyph: '⚡', style: 'energy' },
-  burstlaser: { name: '프리즘 레이저', mag: 12, rate: 0.38, rl: 2.0, dmg: 17, spd: 1900, spread: 0, life: 0.75, col: '#67e8f9', len: 38, wid: 8, pel: 3, fan: 0.12, glyph: '💎', style: 'energy' },
-  frost: { name: '냉동 블래스터', mag: 10, rate: 0.5, rl: 2.2, dmg: 18, spd: 900, spread: 0.02, life: 0.85, col: '#93c5fd', len: 38, wid: 10, rr: 6, stun: 0.5, glyph: '❄', style: 'energy' },
-  hammer: { name: '중력 해머', mag: 1, rate: 1.0, rl: 1, col: '#a78bfa', len: 48, wid: 18, kind: 'melee', range: 95, arc: 1.5, mdmg: 48, kb: 900, glyph: '🔨', style: 'melee' },
-  scythe: { name: '사신의 낫', mag: 1, rate: 0.82, rl: 1, col: '#e879f9', len: 52, wid: 12, kind: 'melee', range: 106, arc: 1.8, mdmg: 58, kb: 280, glyph: '☠', style: 'melee' },
-  ricochet: { name: '리코셰 블래스터', mag: 10, rate: 0.35, rl: 1.8, dmg: 25, spd: 1050, spread: 0.03, life: 2.0, col: '#34d399', len: 36, wid: 8, kind: 'ball', rr: 5, bounceLimit: 4, glyph: '↗', style: 'energy' },
-  bonk: { name: 'BONK 망치', mag: 1, rate: 0.85, rl: 1, col: '#fbbf24', len: 42, wid: 16, kind: 'melee', range: 84, arc: 1.4, mdmg: 35, kb: 1100, stun: 0.45, glyph: '🔨', style: 'meme' },
-  slipper: { name: '엄마의 슬리퍼', mag: 6, rate: 0.55, rl: 1.6, dmg: 35, spd: 1050, spread: 0.02, life: 1, col: '#f472b6', len: 28, wid: 12, rr: 6, stun: 0.35, kb: 220, glyph: '🩴', style: 'meme' },
-  chicken: { name: '고무 닭', mag: 1, rate: 0.42, rl: 1, col: '#fde047', len: 36, wid: 12, kind: 'melee', range: 75, arc: 1.2, mdmg: 20, kb: 320, glyph: '🐔', style: 'meme' },
-  banana: { name: '바나나 캐논', mag: 8, rate: 0.36, rl: 1.6, dmg: 19, spd: 850, spread: 0.04, life: 1.7, col: '#facc15', len: 34, wid: 10, kind: 'ball', rr: 6, bounceLimit: 3, kb: 170, glyph: '🍌', style: 'meme' },
-  amongus: { name: 'SUS 발사기', mag: 2, rate: 1.1, rl: 2.5, dmg: 68, spd: 490, spread: 0, life: 1.6, col: '#f43f5e', len: 38, wid: 12, kind: 'rocket', radius: 110, glyph: 'ඞ', style: 'meme' },
-  ohio: { name: 'OHIO 블래스터', mag: 9, rate: 0.5, rl: 2.0, dmg: 15, spd: 750, spread: 0, life: 0.85, col: '#a3e635', len: 36, wid: 10, pel: 5, fan: 0.18, glyph: '👁', style: 'meme' },
-  rock: { name: '돌멩이 🗿', mag: 4, rate: 0.75, rl: 1.9, dmg: 46, spd: 680, spread: 0.02, life: 1.2, col: '#a8a29e', len: 26, wid: 14, rr: 9, kb: 480, glyph: '🗿', style: 'meme' },
-  cola: { name: '콜라 분사기', mag: 80, rate: 0.07, rl: 2.4, dmg: 5, spd: 560, spread: 0.15, life: 0.45, col: '#fb7185', len: 34, wid: 12, rr: 6, quiet: true, glyph: '🥤', style: 'meme' },
-  keyboard: { name: '분노의 키보드', mag: 1, rate: 0.55, rl: 1, col: '#60a5fa', len: 38, wid: 16, kind: 'melee', range: 78, arc: 1.3, mdmg: 32, kb: 540, glyph: '⌨', style: 'meme' },
-  fish: { name: '생선 싸대기', mag: 1, rate: 0.48, rl: 1, col: '#38bdf8', len: 38, wid: 13, kind: 'melee', range: 80, arc: 1.4, mdmg: 27, kb: 600, glyph: '🐟', style: 'meme' },
+  plasma: { name: '플라즈마 캐논', mag: 8, rate: 0.48, rl: 2.1, dmg: 36, spd: 780, spread: 0.02, life: 1.2, col: '#c084fc', len: 42, wid: 10, rr: 8, pierce: true, style: 'energy' },
+  burstlaser: { name: '프리즘 레이저', mag: 12, rate: 0.38, rl: 2.0, dmg: 17, spd: 1900, spread: 0, life: 0.75, col: '#67e8f9', len: 38, wid: 8, pel: 3, fan: 0.12, style: 'energy' },
+  frost: { name: '냉동 블래스터', mag: 10, rate: 0.5, rl: 2.2, dmg: 18, spd: 900, spread: 0.02, life: 0.85, col: '#93c5fd', len: 38, wid: 10, rr: 6, stun: 0.5, style: 'energy' },
+  hammer: { name: '중력 해머', mag: 1, rate: 1.0, rl: 1, col: '#a78bfa', len: 48, wid: 18, kind: 'melee', range: 95, arc: 1.5, mdmg: 48, kb: 900, style: 'melee' },
+  scythe: { name: '사신의 낫', mag: 1, rate: 0.82, rl: 1, col: '#e879f9', len: 52, wid: 12, kind: 'melee', range: 106, arc: 1.8, mdmg: 58, kb: 280, style: 'melee' },
+  ricochet: { name: '리코셰 블래스터', mag: 10, rate: 0.35, rl: 1.8, dmg: 25, spd: 1050, spread: 0.03, life: 2.0, col: '#34d399', len: 36, wid: 8, kind: 'ball', rr: 5, bounceLimit: 4, style: 'energy' },
+  bonk: { name: 'BONK 망치', mag: 1, rate: 0.85, rl: 1, col: '#fbbf24', len: 42, wid: 16, kind: 'melee', range: 84, arc: 1.4, mdmg: 35, kb: 1100, stun: 0.45, style: 'meme' },
+  slipper: { name: '엄마의 슬리퍼', mag: 6, rate: 0.55, rl: 1.6, dmg: 35, spd: 1050, spread: 0.02, life: 1, col: '#f472b6', len: 28, wid: 12, rr: 6, stun: 0.35, kb: 220, style: 'meme' },
+  chicken: { name: '고무 닭', mag: 1, rate: 0.42, rl: 1, col: '#fde047', len: 36, wid: 12, kind: 'melee', range: 75, arc: 1.2, mdmg: 20, kb: 320, style: 'meme' },
+  banana: { name: '바나나 캐논', mag: 8, rate: 0.36, rl: 1.6, dmg: 19, spd: 850, spread: 0.04, life: 1.7, col: '#facc15', len: 34, wid: 10, kind: 'ball', rr: 6, bounceLimit: 3, kb: 170, style: 'meme' },
+  amongus: { name: 'SUS 발사기', mag: 2, rate: 1.1, rl: 2.5, dmg: 68, spd: 490, spread: 0, life: 1.6, col: '#f43f5e', len: 38, wid: 12, kind: 'rocket', radius: 110, style: 'meme' },
+  ohio: { name: 'OHIO 블래스터', mag: 9, rate: 0.5, rl: 2.0, dmg: 15, spd: 750, spread: 0, life: 0.85, col: '#a3e635', len: 36, wid: 10, pel: 5, fan: 0.18, style: 'meme' },
+  rock: { name: '돌멩이', mag: 4, rate: 0.75, rl: 1.9, dmg: 46, spd: 680, spread: 0.02, life: 1.2, col: '#a8a29e', len: 26, wid: 14, rr: 9, kb: 480, style: 'meme' },
+  cola: { name: '콜라 분사기', mag: 80, rate: 0.07, rl: 2.4, dmg: 5, spd: 560, spread: 0.15, life: 0.45, col: '#fb7185', len: 34, wid: 12, rr: 6, quiet: true, style: 'meme' },
+  keyboard: { name: '분노의 키보드', mag: 1, rate: 0.55, rl: 1, col: '#60a5fa', len: 38, wid: 16, kind: 'melee', range: 78, arc: 1.3, mdmg: 32, kb: 540, style: 'meme' },
+  fish: { name: '생선 싸대기', mag: 1, rate: 0.48, rl: 1, col: '#38bdf8', len: 38, wid: 13, kind: 'melee', range: 80, arc: 1.4, mdmg: 27, kb: 600, style: 'meme' },
+  chair: {"name": "접이식 의자","mag": 1,"rate": 0.75,"rl": 1,"col": "#b6bdc7","len": 44,"wid": 18,"kind": "melee","range": 88,"arc": 1.4,"mdmg": 42,"kb": 580,"shape": "chair","style": "meme"},
+  stop_sign: {"name": "정지 표지판","mag": 1,"rate": 0.85,"rl": 1,"col": "#ef4444","len": 52,"wid": 20,"kind": "melee","range": 92,"arc": 1.4,"mdmg": 46,"kb": 650,"shape": "sign","style": "meme","stun": 0.3},
+  spoon: {"name": "거대 숟가락","mag": 1,"rate": 0.42,"rl": 1,"col": "#dbeafe","len": 42,"wid": 12,"kind": "melee","range": 75,"arc": 1.2,"mdmg": 22,"kb": 220,"shape": "spoon","style": "meme"},
+  broom: {"name": "빗자루","mag": 1,"rate": 0.58,"rl": 1,"col": "#d6a45d","len": 54,"wid": 15,"kind": "melee","range": 97,"arc": 1.15,"mdmg": 29,"kb": 420,"shape": "broom","style": "meme"},
+  toiletbrush: {"name": "변기 솔","mag": 1,"rate": 0.35,"rl": 1,"col": "#e2e8f0","len": 42,"wid": 12,"kind": "melee","range": 72,"arc": 1.2,"mdmg": 18,"kb": 180,"shape": "brush","style": "meme"},
+  poolnoodle: {"name": "수영장 막대","mag": 1,"rate": 0.55,"rl": 1,"col": "#ff80b5","len": 56,"wid": 12,"kind": "melee","range": 101,"arc": 1.55,"mdmg": 17,"kb": 950,"shape": "noodle","style": "meme"},
+  guitar: {"name": "일렉 기타","mag": 1,"rate": 0.72,"rl": 1,"col": "#e879f9","len": 49,"wid": 20,"kind": "melee","range": 88,"arc": 1.5,"mdmg": 38,"kb": 510,"shape": "guitar","style": "meme"},
+  brick: {"name": "벽돌","mag": 1,"rate": 0.56,"rl": 1,"col": "#b65d4a","len": 27,"wid": 16,"kind": "melee","range": 61,"arc": 1.05,"mdmg": 35,"kb": 260,"shape": "brick","style": "meme"},
+  trafficcone: {"name": "라바콘","mag": 1,"rate": 0.62,"rl": 1,"col": "#fb923c","len": 39,"wid": 19,"kind": "melee","range": 76,"arc": 1.4,"mdmg": 33,"kb": 560,"shape": "cone","style": "meme"},
+  spear: {"name": "전기 창","mag": 1,"rate": 0.7,"rl": 1,"col": "#67e8f9","len": 67,"wid": 9,"kind": "melee","range": 125,"arc": 0.7,"mdmg": 46,"kb": 220,"shape": "spear","style": "melee","stun": 0.25},
+  axe: {"name": "전투 도끼","mag": 1,"rate": 0.82,"rl": 1,"col": "#b8c5d5","len": 46,"wid": 17,"kind": "melee","range": 92,"arc": 1.25,"mdmg": 61,"kb": 420,"shape": "axe","style": "melee"},
+  toaster: {"name": "토스터 발사기","mag": 6,"rate": 0.48,"rl": 1.7,"dmg": 28,"spd": 790,"spread": 0.04,"life": 1.1,"col": "#cbd5e1","len": 36,"wid": 16,"shape": "toaster","style": "meme","kind": "ball","bounceLimit": 2,"rr": 6},
+  watergun: {"name": "물총","mag": 50,"rate": 0.085,"rl": 1.7,"dmg": 6,"spd": 680,"spread": 0.13,"life": 0.6,"col": "#38bdf8","len": 32,"wid": 12,"shape": "watergun","style": "meme","quiet": true,"rr": 5,"kb": 50},
+  pizza: {"name": "피자 투척기","mag": 8,"rate": 0.48,"rl": 1.7,"dmg": 32,"spd": 870,"spread": 0.025,"life": 1.2,"col": "#fbbf24","len": 30,"wid": 17,"shape": "pizza","style": "meme","rr": 7,"pierce": true},
+  rubberduck: {"name": "고무 오리","mag": 6,"rate": 0.56,"rl": 1.8,"dmg": 29,"spd": 690,"spread": 0.04,"life": 1.8,"col": "#fde047","len": 29,"wid": 17,"shape": "duck","style": "meme","kind": "ball","bounceLimit": 4,"rr": 7,"kb": 210},
+  soap: {"name": "비누 발사기","mag": 10,"rate": 0.35,"rl": 1.5,"dmg": 16,"spd": 810,"spread": 0.025,"life": 1.8,"col": "#a7f3d0","len": 28,"wid": 13,"shape": "soap","style": "meme","kind": "ball","bounceLimit": 5,"rr": 5,"kb": 250},
+  remote: {"name": "리모컨 블래스터","mag": 6,"rate": 0.7,"rl": 1.8,"dmg": 14,"spd": 1200,"spread": 0,"life": 0.8,"col": "#b4b4d9","len": 25,"wid": 10,"shape": "remote","style": "meme","stun": 0.75},
+  pulse: {"name": "펄스 라이플","mag": 24,"rate": 0.14,"rl": 2.0,"dmg": 16,"spd": 1350,"spread": 0.025,"life": 0.9,"col": "#22d3ee","len": 45,"wid": 9,"shape": "pulse","style": "energy"},
+  nova: {"name": "노바 캐논","mag": 3,"rate": 1.2,"rl": 2.8,"dmg": 82,"spd": 600,"spread": 0,"life": 1.6,"col": "#f0abfc","len": 49,"wid": 15,"shape": "nova","style": "energy","kind": "rocket","radius": 140},
+  needle: {"name": "니들 블래스터","mag": 18,"rate": 0.24,"rl": 1.7,"dmg": 12,"spd": 1600,"spread": 0,"life": 0.75,"col": "#a3e635","len": 38,"wid": 8,"shape": "needle","style": "energy","pel": 3,"fan": 0.09,"pierce": true},
 };
 const ITEM_KINDS = ['medkit', 'drink', 'mine', 'grenade', 'smoke', 'molotov', 'flash', 'dynamite'];
 const FUSE = { smoke: 1.0, grenade: 2.2, dynamite: 3.0, flash: 1.2, molotov: 1.3 };
@@ -86,6 +125,7 @@ const LOOT = [
   ['knife', 6], ['katana', 3], ['pan', 5], ['chainsaw', 4],
   ['plasma', 4], ['burstlaser', 4], ['frost', 5], ['hammer', 4], ['scythe', 4], ['ricochet', 5],
   ['bonk', 5], ['slipper', 6], ['chicken', 6], ['banana', 6], ['amongus', 4], ['ohio', 5], ['rock', 5], ['cola', 6], ['keyboard', 5], ['fish', 5],
+  ['chair', 5], ['stop_sign', 5], ['spoon', 5], ['broom', 5], ['toiletbrush', 5], ['poolnoodle', 5], ['guitar', 5], ['brick', 5], ['trafficcone', 5], ['spear', 3], ['axe', 3], ['toaster', 5], ['watergun', 5], ['pizza', 5], ['rubberduck', 5], ['soap', 5], ['remote', 5], ['pulse', 5], ['nova', 3], ['needle', 5],
   ['medkit', 9], ['drink', 7], ['mine', 6], ['grenade', 8], ['smoke', 4], ['molotov', 6], ['flash', 5], ['dynamite', 3],
 ];
 const LOOT_TOTAL = LOOT.reduce((s, e) => s + e[1], 0);
@@ -123,6 +163,8 @@ function segRect(x0, y0, x1, y1, r, pad = 0) {
 }
 
 function pushOut(p) {
+  p.x = clamp(p.x, BORDER + PR, W - BORDER - PR);
+  p.y = clamp(p.y, BORDER + PR, H - BORDER - PR);
   for (let it = 0; it < 3; it++) {
     for (const w of WALLS) {
       const cx = clamp(p.x, w.x, w.x + w.w), cy = clamp(p.y, w.y, w.y + w.h);
@@ -135,12 +177,12 @@ function pushOut(p) {
       }
     }
   }
-  p.x = clamp(p.x, PR, W - PR); p.y = clamp(p.y, PR, H - PR);
+  p.x = clamp(p.x, BORDER + PR, W - BORDER - PR); p.y = clamp(p.y, BORDER + PR, H - BORDER - PR);
 }
 
 function publicWeapons() {
   const o = {};
-  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, melee: w.kind === 'melee', glyph: w.glyph, style: w.style }; }
+  for (const k in WEAPONS) { const w = WEAPONS[k]; o[k] = { name: w.name, mag: w.mag, col: w.col, len: w.len, wid: w.wid, melee: w.kind === 'melee', shape: w.shape, style: w.style }; }
   o.ball = { name: '야구공', mag: 0, col: '#f0f6fc', len: 0, wid: 0 };
   return o;
 }
@@ -151,7 +193,7 @@ class Game {
     this.players = new Map();
     this.bullets = []; this.items = []; this.mines = []; this.gren = []; this.smokes = []; this.fires = [];
     this.ev = []; this.feedQ = [];
-    for (let i = 0; i < 90; i++) this.spawnLoot();
+    for (let i = 0; i < INITIAL_LOOT; i++) this.spawnLoot();
     // 최초 아이템 만료 시점을 분산해 맵이 동시에 비지 않게 한다.
     for (const it of this.items) it.expiresAt = rnd(90, LOOT_LIFETIME);
   }
@@ -185,7 +227,7 @@ class Game {
   place(p) {
     let best = null, bd = -1;
     for (let k = 0; k < 24; k++) {
-      const x = rnd(60, W - 60), y = rnd(60, H - 60);
+      const x = rnd(BORDER + 40, W - BORDER - 40), y = rnd(BORDER + 40, H - BORDER - 40);
       if (!this.isFree(x, y, 30)) continue;
       let md = 1e9;
       for (const q of this.players.values()) if (q !== p && q.alive) md = Math.min(md, Math.hypot(q.x - x, q.y - y));
@@ -196,6 +238,7 @@ class Game {
     this.ensureNearbyWeapon(p);
   }
   isFree(x, y, m) {
+    if (x < BORDER + m || x > W - BORDER - m || y < BORDER + m || y > H - BORDER - m) return false;
     for (const w of WALLS) {
       const cx = clamp(x, w.x, w.x + w.w), cy = clamp(y, w.y, w.y + w.h);
       if (Math.hypot(x - cx, y - cy) < m) return false;
@@ -236,6 +279,15 @@ class Game {
     this.itemsVer++;
   }
   dropEntry(e, x, y, cd = 1.2) {
+    x = clamp(x, BORDER + 15, W - BORDER - 15); y = clamp(y, BORDER + 15, H - BORDER - 15);
+    if (!this.isFree(x, y, 12)) {
+      let found = false;
+      for (let r = 16; r <= 120 && !found; r += 12) for (let k = 0; k < 16; k++) {
+        const a = k * Math.PI / 8, xx = x + r * Math.cos(a), yy = y + r * Math.sin(a);
+        if (this.isFree(xx, yy, 12)) { x = xx; y = yy; found = true; break; }
+      }
+      if (!found) return;
+    }
     if (Array.isArray(e)) this.addItem('gun', x, y, e[0], e[1], cd, DROP_LIFETIME); else this.addItem(e, x, y, '', 0, cd, DROP_LIFETIME);
   }
   spawnLoot() {
@@ -250,11 +302,11 @@ class Game {
   }
   // Keep the unarmed start, but make a weapon accessible near each spawn.
   ensureNearbyWeapon(p) {
-    if (this.items.some(it => it.kind === 'gun' && this.t >= it.cd && Math.hypot(it.x - p.x, it.y - p.y) < 140 && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, PR)))) return;
+    if (this.items.some(it => it.kind === 'gun' && this.t >= it.cd && Math.hypot(it.x - p.x, it.y - p.y) < PICK_RANGE && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, PR)))) return;
     const starters = ['pistol', 'revolver', 'smg', 'rifle', 'shotgun', 'uzi', 'ak47', 'knife', 'bat', 'chicken', 'banana', 'slipper', 'fish', 'keyboard'];
     const key = starters[Math.floor(Math.random() * starters.length)];
     for (let n = 0; n < 32; n++) {
-      const a = rnd(0, Math.PI * 2), d = rnd(65, 120);
+      const a = rnd(0, Math.PI * 2), d = rnd(48, 90);
       const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d;
       if (x < 30 || x > W - 30 || y < 30 || y > H - 30 || !this.isFree(x, y, 26)) continue;
       if (WALLS.some(w => segRect(p.x, p.y, x, y, w, PR))) continue;
@@ -275,7 +327,7 @@ class Game {
     this.ev.push({ k: 'pick', id: p.id, x: it.x, y: it.y, t: it.kind, w: it.w });
   }
   manualPick(p) {
-    let bi = -1, bd = 100;
+    let bi = -1, bd = PICK_RANGE;
     this.items.forEach((it, k) => {
       if (this.t < it.cd) return;
       const d = Math.hypot(it.x - p.x, it.y - p.y);
@@ -445,8 +497,8 @@ class Game {
     for (const s of this.smokes) s.t += DT;
     this.smokes = this.smokes.filter((s) => s.t < s.life);
     if (this.tickN % 30 === 0) {
-      const target = Math.min(180, 90 + this.players.size * 4);
-      for (let n = 0; n < 8 && this.items.length < target; n++) this.spawnLoot();
+      const target = Math.min(MAX_LOOT, INITIAL_LOOT + this.players.size * 5);
+      for (let n = 0; n < 24 && this.items.length < target; n++) this.spawnLoot();
     }
   }
 
@@ -498,16 +550,7 @@ class Game {
     if (p.bst > 0) { p.bst = Math.max(0, p.bst - DT); if (p.bst === 0) p.dirty = true; }
     pushOut(p);
 
-    for (let k = this.items.length - 1; k >= 0; k--) {
-      const it = this.items[k];
-      if (this.t < it.cd) continue;
-      const dx = it.x - p.x, dy = it.y - p.y;
-      if (dx * dx + dy * dy < 48 * 48 && !WALLS.some(w => segRect(p.x, p.y, it.x, it.y, w, 0))) {
-        const slot = this.freeSlot(p);
-        if (slot < 0) break;
-        this.takeItem(p, k, slot);
-      }
-    }
+
   }
 
   stepBullet(b) {
@@ -529,8 +572,9 @@ class Game {
     }
     const x0 = b.x, y0 = b.y, x1 = x0 + b.vx * DT, y1 = y0 + b.vy * DT, dx = x1 - x0, dy = y1 - y0;
     let best = null;
-    if (!b.thru) {
+    {
       for (const w of WALLS) {
+        if (b.thru && !w.outer) continue;
         const r = segRect(x0, y0, x1, y1, w, b.r * 0.5);
         if (r && (!best || r.t < best.t)) best = { t: r.t, nx: r.nx, ny: r.ny };
       }
@@ -611,7 +655,7 @@ class Game {
       if (hit) {
         g.x += (nx - g.x) * hit.t + hit.nx; g.y += (ny - g.y) * hit.t + hit.ny;
         if (hit.nx) g.vx *= -0.5; else if (hit.ny) g.vy *= -0.5; else { g.vx *= -0.5; g.vy *= -0.5; }
-      } else { g.x = clamp(nx, 4, W - 4); g.y = clamp(ny, 4, H - 4); }
+      } else { g.x = clamp(nx, BORDER + 5, W - BORDER - 5); g.y = clamp(ny, BORDER + 5, H - BORDER - 5); }
       keep.push(g);
     }
     this.gren = keep;
@@ -653,7 +697,7 @@ class Game {
     this.ev = [];
     return out;
   }
-  itemsSnapshot() { return this.items.map((it) => [it.id, it.kind, r1(it.x), r1(it.y), it.w, r2(Math.max(0, it.expiresAt - this.t))]); }
+  itemsSnapshot() { return this.items.map((it) => [it.id, it.kind, r1(it.x), r1(it.y), it.w, r2(Math.max(0, it.expiresAt - this.t)), r2(Math.max(0, it.cd - this.t))]); }
 }
 
 module.exports = { Game, TICK, WALLS, WEAPONS, ITEM_KINDS, segRect };
