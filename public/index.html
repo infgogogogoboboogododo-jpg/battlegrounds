@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>더듬더듬 배틀로얄</title>
+<title>BATTLEGROUNDS / FPS</title>
 <style>
   :root {
     --bg: #0e1117; --panel: #161b22; --line: #30363d; --fg: #e6edf3; --mut: #8b949e; --acc: #2f81f7;
@@ -15,6 +15,8 @@
     touch-action: none; user-select: none; -webkit-user-select: none;
   }
   canvas { position: fixed; inset: 0; display: block; }
+  #fps3d {z-index:0; width:100%; height:100%;}
+  #c {z-index:1; width:100%; height:100%;}
 
   /* 화면 위 UI: 기본은 클릭을 통과시키고, 버튼만 받는다 */
   .hud { position: fixed; pointer-events: none; z-index: 5; }
@@ -89,15 +91,15 @@
 <button class="small" id="fsbtn">전체화면</button>
 
 <div class="overlay" id="login">
-  <h1>탑뷰 배틀로얄</h1>
+  <h1>BATTLEGROUNDS / FPS</h1>
   <p>맨손으로 시작해서, 바닥에 떨어진 무기와 아이템으로 살아남으세요.</p>
   <a class="lbtn" id="b-github" href="/auth/github">GitHub로 로그인</a>
   <a class="lbtn" id="b-google" href="/auth/google">Google로 로그인</a>
   <a class="lbtn gbtn" id="b-guest" href="/auth/guest">게스트로 바로 시작</a>
   <div id="none">사용 가능한 로그인 방식이 없습니다. 서버 설정을 확인하세요.</div>
   <div class="keys">
-    <b>WASD</b> 이동 · <b>마우스</b> 조준/발사 · <b>1-4 / 휠</b> 슬롯 · <b>R</b> 장전<br>
-    <b>E</b> 줍기/교체 · <b>Q</b> 버리기 · <b>F</b> 사용(구급상자·지뢰·수류탄…) · <b>Enter</b> 채팅
+    <b>WASD</b> 이동 · <b>마우스</b> 시점 / 좌클릭 발사 · <b>우클릭</b> 정조준 · <b>1-4 / 휠</b> 슬롯 · <b>R</b> 장전<br>
+    <b>E</b> 줍기/교체 · <b>Q</b> 버리기 · <b>F</b> 사용(구급상자·지뢰·수류탄…) · <b>Enter</b> 채팅 · <b>Esc</b> 마우스 해제
   </div>
 </div>
 
@@ -108,7 +110,7 @@
 </div>
 
 <div class="overlay" id="msg"></div>
-<div class="overlay" id="rotate">📱 가로 화면으로 돌려주세요</div>
+<div class="overlay" id="rotate">가로 화면으로 돌려주세요</div>
 
 <script src="/client.js"></script>
 </body>
